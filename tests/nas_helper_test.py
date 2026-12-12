@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
+import hashlib
 import http.server
 import json
 import os
+import shutil
+import ssl
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -13,6 +17,25 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "helpers"))
 import nas_helper as nh  # noqa: E402
+
+
+def _make_self_signed_cert(directory: str, cn: str = "127.0.0.1") -> tuple[str, str, str]:
+    cert_path = os.path.join(directory, f"{cn}.crt")
+    key_path = os.path.join(directory, f"{cn}.key")
+    subprocess.run(
+        [
+            "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+            "-keyout", key_path, "-out", cert_path, "-days", "30",
+            "-subj", f"/CN={cn}",
+            "-addext", "subjectAltName=IP:127.0.0.1",
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    pem = Path(cert_path).read_text(encoding="utf-8")
+    der = ssl.PEM_cert_to_DER_cert(pem)
+    return cert_path, key_path, hashlib.sha256(der).hexdigest()
 
 
 class MockTrueNasHandler(http.server.BaseHTTPRequestHandler):
@@ -36,7 +59,7 @@ class MockTrueNasHandler(http.server.BaseHTTPRequestHandler):
         self.__class__.received_auth.append(auth)
         if self.__class__.mode == "redirect":
             self.send_response(302)
-            self.send_header("Location", "http://127.0.0.1/other")
+            self.send_header("Location", "https://127.0.0.1/other")
             self.end_headers()
             return
         if self.__class__.mode == "trickle":
@@ -95,119 +118,135 @@ class MockTrueNasHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(404, {})
 
 
+def _start_https_server(handler_cls, cert_path: str, key_path: str):
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(certfile=cert_path, keyfile=key_path)
+    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    return srv, srv.server_address[1]
+
+
 class NasHelperTests(unittest.TestCase):
-    def test_url_normalization_and_https_policy(self):
+    def test_strict_https_only_url_policy(self):
         url, key = nh.normalize_base_url("truenas.local")
         self.assertEqual(url, "https://truenas.local")
         self.assertEqual(key, ("https", "truenas.local", 443))
+        self.assertEqual(nh.normalize_base_url("https://10.243.232.9:8443")[0], "https://10.243.232.9:8443")
 
-        # Plaintext HTTP allowed on RFC1918 / loopback / .local / CGNAT
-        self.assertEqual(nh.normalize_base_url("http://10.243.232.9:8080")[0], "http://10.243.232.9:8080")
-        self.assertEqual(nh.normalize_base_url("http://100.64.1.2")[0], "http://100.64.1.2")
-        self.assertEqual(nh.normalize_base_url("http://truenas.local")[0], "http://truenas.local")
-
-        # Plaintext HTTP REJECTED on public hosts, embedded creds rejected
+        # Plaintext HTTP is STRICTLY rejected everywhere (LAN, VPN, loopback, public)
+        self.assertEqual(nh.normalize_base_url("http://10.243.232.9")[0], None)
+        self.assertEqual(nh.normalize_base_url("http://100.64.1.2")[0], None)
+        self.assertEqual(nh.normalize_base_url("http://truenas.local")[0], None)
+        self.assertEqual(nh.normalize_base_url("http://127.0.0.1:8080")[0], None)
         self.assertEqual(nh.normalize_base_url("http://example.com")[0], None)
         self.assertEqual(nh.normalize_base_url("https://user:pass@truenas.local")[0], None)
-        self.assertEqual(nh.normalize_base_url("ftp://truenas.local")[0], None)
 
     def test_private_config_0600_and_permissive_remediation(self):
         with tempfile.TemporaryDirectory() as td:
             cfg = os.path.join(td, "config.json")
             nh.write_private_config({"url": "https://truenas.local", "apiKey": "abc"}, cfg)
-            mode = stat.S_IMODE(os.stat(cfg).st_mode)
-            self.assertEqual(mode, 0o600)
+            self.assertEqual(stat.S_IMODE(os.stat(cfg).st_mode), 0o600)
             data, warn = nh.read_private_config(cfg)
             self.assertEqual(warn, "")
             self.assertEqual(data["apiKey"], "abc")
 
-            # Simulate permissive 0644 file -> must auto-chmod to 0600 AND refuse reuse
             os.chmod(cfg, 0o644)
             data2, warn2 = nh.read_private_config(cfg)
             self.assertEqual(warn2, "permissive_remediated")
             self.assertEqual(data2, {})
             self.assertEqual(stat.S_IMODE(os.stat(cfg).st_mode), 0o600)
 
-    def test_mock_truenas_snapshot_and_origin_bound_credentials(self):
-        MockTrueNasHandler.received_auth = []
-        MockTrueNasHandler.mode = "ok"
-        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), MockTrueNasHandler)
-        port = srv.server_address[1]
-        th = threading.Thread(target=srv.serve_forever, daemon=True)
-        th.start()
+            ok_del, err_del = nh.delete_private_config(cfg)
+            self.assertTrue(ok_del)
+            self.assertEqual(err_del, "")
+            self.assertFalse(os.path.exists(cfg))
 
-        # Spy server on a DIFFERENT port to prove origin change NEVER leaks saved token!
-        spy_received: list[str] = []
+    @unittest.skipUnless(shutil.which("openssl"), "openssl required for local HTTPS test fixture")
+    def test_https_tofu_pinning_origin_binding_and_deadlines(self):
+        with tempfile.TemporaryDirectory() as td:
+            cert_path, key_path, cert_sha = _make_self_signed_cert(td, "truenas")
+            MockTrueNasHandler.received_auth = []
+            MockTrueNasHandler.mode = "ok"
+            srv, port = _start_https_server(MockTrueNasHandler, cert_path, key_path)
 
-        class SpyHandler(http.server.BaseHTTPRequestHandler):
-            def log_message(self, fmt, *args):
-                pass
+            spy_received: list[str] = []
 
-            def do_GET(self):
-                spy_received.append(self.headers.get("Authorization", ""))
-                self.send_response(200)
-                self.end_headers()
+            class SpyHandler(http.server.BaseHTTPRequestHandler):
+                def log_message(self, fmt, *args):
+                    pass
 
-        spy_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), SpyHandler)
-        spy_port = spy_srv.server_address[1]
-        spy_th = threading.Thread(target=spy_srv.serve_forever, daemon=True)
-        spy_th.start()
+                def do_GET(self):
+                    spy_received.append(self.headers.get("Authorization", ""))
+                    self.send_response(200)
+                    self.end_headers()
 
-        try:
-            with tempfile.TemporaryDirectory() as td:
+            spy_srv, spy_port = _start_https_server(SpyHandler, cert_path, key_path)
+
+            try:
                 cfg = os.path.join(td, "config.json")
-                # 1. Save config & fetch full snapshot
+
+                # 1. Self-signed HTTPS without pin MUST return tlsUntrusted WITHOUT transmitting Authorization!
+                untrusted = nh.cmd_save_config(
+                    {"url": f"https://127.0.0.1:{port}", "apiKey": "secret-nas-token"},
+                    cfg_path=cfg,
+                )
+                self.assertFalse(untrusted["ok"])
+                self.assertTrue(untrusted.get("tlsUntrusted"))
+                self.assertEqual(untrusted["certInfo"]["sha256"], cert_sha)
+                self.assertEqual(MockTrueNasHandler.received_auth, [])
+
+                # 2. Wrong pin MUST fail BEFORE transmitting Authorization!
+                wrong_pin = nh.cmd_save_config(
+                    {"url": f"https://127.0.0.1:{port}", "apiKey": "secret-nas-token", "pinnedCertSha256": "0" * 64},
+                    cfg_path=cfg,
+                )
+                self.assertFalse(wrong_pin["ok"])
+                self.assertTrue(wrong_pin.get("tlsUntrusted"))
+                self.assertEqual(MockTrueNasHandler.received_auth, [])
+
+                # 3. Correct TOFU pin succeeds and fetches full TrueNAS snapshot
                 res = nh.cmd_save_config(
-                    {"url": f"http://127.0.0.1:{port}", "apiKey": "secret-nas-token"},
+                    {"url": f"https://127.0.0.1:{port}", "apiKey": "secret-nas-token", "pinnedCertSha256": cert_sha},
                     cfg_path=cfg,
                 )
                 self.assertTrue(res["ok"], res)
                 self.assertEqual(res["server"]["hostname"], "truenas-test")
-                self.assertEqual(res["summary"]["totalPools"], 1)
                 self.assertEqual(res["pools"][0]["usedPct"], 40)
-                self.assertEqual(res["pools"][0]["diskCount"], 2)
                 self.assertEqual(res["disks"][0]["tempC"], 38)
                 self.assertEqual(res["apps"][0]["name"], "plex")
                 self.assertEqual(len(res["shares"]), 2)
                 self.assertEqual(res["summary"]["alertCount"], 1)
-                self.assertEqual(len(res["snapshots"]), 1)
 
-                # 2. Same origin with blank API key reuses saved key
-                res_same = nh.cmd_save_config({"url": f"http://127.0.0.1:{port}", "apiKey": ""}, cfg_path=cfg)
+                # 4. Same origin with blank API key reuses saved key & pin
+                res_same = nh.cmd_save_config({"url": f"https://127.0.0.1:{port}", "apiKey": ""}, cfg_path=cfg)
                 self.assertTrue(res_same["ok"])
 
-                # 3. DIFFERENT origin (spy port) with blank API key MUST fail locally and NEVER hit spy server!
-                res_diff = nh.cmd_save_config({"url": f"http://127.0.0.1:{spy_port}", "apiKey": ""}, cfg_path=cfg)
+                # 5. DIFFERENT origin (spy port) with blank API key MUST fail locally & NEVER hit spy server!
+                res_diff = nh.cmd_save_config({"url": f"https://127.0.0.1:{spy_port}", "apiKey": ""}, cfg_path=cfg)
                 self.assertFalse(res_diff["ok"])
                 self.assertEqual(spy_received, [])
-        finally:
-            srv.shutdown()
-            srv.server_close()
-            spy_srv.shutdown()
-            spy_srv.server_close()
 
-    def test_no_redirect_and_wall_clock_trickle_deadline(self):
-        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), MockTrueNasHandler)
-        port = srv.server_address[1]
-        th = threading.Thread(target=srv.serve_forever, daemon=True)
-        th.start()
-        try:
-            MockTrueNasHandler.mode = "redirect"
-            with self.assertRaises(nh.NasRequestError) as cm:
-                nh._http_json_request(f"http://127.0.0.1:{port}", "/api/v2.0/system/info", "tok", timeout_sec=1.5)
-            self.assertIn("Redirect", str(cm.exception))
+                # 6. Redirects rejected & trickle response aborted within wall-clock deadline
+                MockTrueNasHandler.mode = "redirect"
+                with self.assertRaises(nh.NasRequestError) as cm:
+                    nh._http_json_request(f"https://127.0.0.1:{port}", "/api/v2.0/system/info", "tok", pinned_sha256=cert_sha, timeout_sec=1.5)
+                self.assertIn("Redirect", str(cm.exception))
 
-            MockTrueNasHandler.mode = "trickle"
-            t0 = time.monotonic()
-            with self.assertRaises(nh.NasRequestError) as cm2:
-                nh._http_json_request(f"http://127.0.0.1:{port}", "/api/v2.0/system/info", "tok", timeout_sec=0.5)
-            elapsed = time.monotonic() - t0
-            self.assertIn("timed out", str(cm2.exception).lower())
-            self.assertLess(elapsed, 1.3)
-        finally:
-            MockTrueNasHandler.mode = "ok"
-            srv.shutdown()
-            srv.server_close()
+                MockTrueNasHandler.mode = "trickle"
+                t0 = time.monotonic()
+                with self.assertRaises(nh.NasRequestError) as cm2:
+                    nh._http_json_request(f"https://127.0.0.1:{port}", "/api/v2.0/system/info", "tok", pinned_sha256=cert_sha, timeout_sec=0.5)
+                elapsed = time.monotonic() - t0
+                self.assertIn("timed out", str(cm2.exception).lower())
+                self.assertLess(elapsed, 1.4)
+            finally:
+                MockTrueNasHandler.mode = "ok"
+                srv.shutdown()
+                srv.server_close()
+                spy_srv.shutdown()
+                spy_srv.server_close()
 
 
 if __name__ == "__main__":

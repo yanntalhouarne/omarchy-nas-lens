@@ -23,6 +23,7 @@ BarWidget {
   readonly property int warnTempC: Math.max(35, Math.min(75, Math.round(Number(setting("warnTempC", 50)) || 50)))
 
   property bool configured: false
+  property bool pollSuppressed: false
   property string savedUrl: ""
   property bool hasSavedKey: false
   property int nowEpochSec: 0
@@ -175,6 +176,7 @@ BarWidget {
 
   function disconnectServer() {
     if (demoMode || clearProc.running) return
+    clearProc.buf = ""
     clearProc.command = ["python3", "-B", helperPath, "clear-config"]
     clearProc.running = true
   }
@@ -219,7 +221,7 @@ BarWidget {
     id: pollTimer
     interval: root.refreshIntervalSec * 1000
     repeat: true
-    running: !root.demoMode && root.configured
+    running: !root.demoMode && root.configured && !root.pollSuppressed
     onTriggered: root.refreshSnapshot(root.popupOpen)
   }
 
@@ -326,6 +328,7 @@ BarWidget {
         if (!d) return
         if (d.ok) {
           var wasPinned = Boolean(root.untrustedCertInfo)
+          root.pollSuppressed = false
           root._applySnapshotData(d)
           root.hasSavedKey = true
           root.pendingSaveKey = ""
@@ -347,23 +350,34 @@ BarWidget {
 
   Process {
     id: clearProc
-    onExited: function() {
-      root.configured = false
-      root.savedUrl = ""
-      root.hasSavedKey = false
-      root.pendingSaveUrl = ""
-      root.pendingSaveKey = ""
-      root.untrustedCertInfo = null
-      root.serverInfo = ({ url: "", hostname: "", version: "", uptimeSec: 0 })
-      root.poolsList = []
-      root.disksList = []
-      root.appsList = []
-      root.sharesList = []
-      root.alertsList = []
-      root.snapshotsList = []
-      root.summaryInfo = ({ totalPools: 0, degradedPools: 0, maxUsagePct: 0, maxTempC: -1, runningApps: 0, totalApps: 0, totalShares: 0, alertCount: 0, criticalAlerts: 0, warningAlerts: 0 })
-      root.setupOpen = true
-      root._showToast(strings.t("toast.disconnected"), false)
+    property string buf: ""
+    stdout: SplitParser { onRead: function(line) { clearProc.buf += line } }
+    onExited: function(code) {
+      var d = null
+      try { d = JSON.parse(clearProc.buf || "{}") } catch (e) {}
+      if (code === 0 && d && d.ok) {
+        root.configured = false
+        root.pollSuppressed = false
+        root.savedUrl = ""
+        root.hasSavedKey = false
+        root.pendingSaveUrl = ""
+        root.pendingSaveKey = ""
+        root.untrustedCertInfo = null
+        root.serverInfo = ({ url: "", hostname: "", version: "", uptimeSec: 0 })
+        root.poolsList = []
+        root.disksList = []
+        root.appsList = []
+        root.sharesList = []
+        root.alertsList = []
+        root.snapshotsList = []
+        root.summaryInfo = ({ totalPools: 0, degradedPools: 0, maxUsagePct: 0, maxTempC: -1, runningApps: 0, totalApps: 0, totalShares: 0, alertCount: 0, criticalAlerts: 0, warningAlerts: 0 })
+        root.lastError = ""
+        root.setupOpen = true
+        root._showToast(strings.t("toast.disconnected"), false)
+      } else {
+        root.pollSuppressed = true
+        root.lastError = (d && d.error) ? String(d.error) : strings.t("error.requestFailed")
+      }
     }
   }
 

@@ -82,6 +82,7 @@ def is_private_or_local_host(host: str) -> bool:
 
 
 def normalize_base_url(raw: str) -> tuple[str, tuple[str, str, int]] | tuple[None, None]:
+    """Normalize TrueNAS base URL. Strictly requires https:// so bearer keys never traverse plaintext HTTP."""
     s = (raw or "").strip()
     if not s or any(c in s for c in ("\r", "\n", "\x00", " ")):
         return None, None
@@ -92,14 +93,13 @@ def normalize_base_url(raw: str) -> tuple[str, tuple[str, str, int]] | tuple[Non
     except ValueError:
         return None, None
     scheme = (u.scheme or "").lower()
-    if scheme not in ("https", "http"):
+    if scheme != "https":
         return None, None
     if u.username is not None or u.password is not None:
         return None, None
     host = (u.hostname or "").strip().lower()
     if not host:
         return None, None
-    # Validate IPv4/IPv6 or DNS hostname
     is_ip = False
     try:
         ipaddress.ip_address(host)
@@ -108,17 +108,14 @@ def normalize_base_url(raw: str) -> tuple[str, tuple[str, str, int]] | tuple[Non
         if not HOST_RE.match(host) or host.startswith("-"):
             return None, None
     try:
-        port = u.port or (443 if scheme == "https" else 80)
+        port = u.port or 443
     except ValueError:
         return None, None
     if port < 1 or port > 65535:
         return None, None
-    if scheme == "http" and not is_private_or_local_host(host):
-        return None, None
     netloc_host = f"[{host}]" if (is_ip and ":" in host) else host
-    default_port = 443 if scheme == "https" else 80
-    netloc = netloc_host if port == default_port else f"{netloc_host}:{port}"
-    return f"{scheme}://{netloc}", (scheme, host, int(port))
+    netloc = netloc_host if port == 443 else f"{netloc_host}:{port}"
+    return f"https://{netloc}", ("https", host, int(port))
 
 
 def origin_key(raw_url: str) -> tuple[str, str, int] | None:
@@ -217,12 +214,24 @@ def write_private_config(data: dict[str, Any], path: str | None = None) -> None:
         raise
 
 
-def delete_private_config(path: str | None = None) -> None:
+def delete_private_config(path: str | None = None) -> tuple[bool, str]:
     cfg_path = path or config_file_path()
     try:
         os.unlink(cfg_path)
+        return True, ""
     except FileNotFoundError:
-        pass
+        return True, ""
+    except OSError as exc:
+        # Best-effort wipe if unlink failed, but still report failure to caller
+        try:
+            fd = os.open(cfg_path, os.O_WRONLY | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0))
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        except OSError:
+            pass
+        return False, clean_text(str(exc), 120)
 
 
 class NasTlsUntrustedError(Exception):
@@ -272,8 +281,8 @@ def _http_json_request(
 ) -> tuple[int, Any]:
     norm_url, okey = normalize_base_url(base_url)
     if not norm_url or not okey:
-        raise NasRequestError("Invalid TrueNAS URL (HTTPS required for public hosts).")
-    scheme, host, port = okey
+        raise NasRequestError("Invalid TrueNAS URL (HTTPS is strictly required).")
+    _, host, port = okey
     pin = normalize_sha256(pinned_sha256)
     deadline = time.monotonic() + max(0.4, float(timeout_sec))
 
@@ -294,23 +303,19 @@ def _http_json_request(
         body_bytes = json.dumps(body_obj).encode("utf-8")
         headers["Content-Type"] = "application/json"
 
-    conn: http.client.HTTPConnection
-    if scheme == "https":
-        if pin:
-            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
-        else:
-            ctx = ssl.create_default_context()
-        conn = http.client.HTTPSConnection(host, port, timeout=rem_time(), context=ctx)
+    if pin:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
     else:
-        conn = http.client.HTTPConnection(host, port, timeout=rem_time())
+        ctx = ssl.create_default_context()
+    conn = http.client.HTTPSConnection(host, port, timeout=rem_time(), context=ctx)
 
     try:
         try:
             conn.connect()
         except ssl.SSLCertVerificationError as exc:
-            if scheme == "https" and not pin:
+            if not pin:
                 cert_info = _inspect_peer_certificate(host, port, timeout=min(3.0, max(0.5, deadline - time.monotonic())))
                 raise NasTlsUntrustedError(cert_info, clean_text(str(exc), 140)) from exc
             raise NasRequestError(f"TLS verification failed: {clean_text(str(exc), 120)}") from exc
@@ -318,7 +323,7 @@ def _http_json_request(
             raise NasRequestError(f"Connection failed: {clean_text(str(exc), 120)}") from exc
 
         # Verify pinned certificate BEFORE sending Authorization header!
-        if scheme == "https" and pin:
+        if pin:
             sock = conn.sock
             if not isinstance(sock, ssl.SSLSocket):
                 raise NasRequestError("TLS socket unavailable for pin verification.")
@@ -731,7 +736,7 @@ def cmd_save_config(payload: dict[str, Any], cfg_path: str | None = None) -> dic
 
     norm_url, new_origin = normalize_base_url(raw_url)
     if not norm_url or not new_origin:
-        return {"ok": False, "error": "Invalid TrueNAS URL. Use https:// (http:// is allowed only for private LAN/VPN hosts)."}
+        return {"ok": False, "error": "Invalid TrueNAS URL. HTTPS (https://) is strictly required."}
 
     existing, warn = read_private_config(cfg_path)
     existing_origin = origin_key(str(existing.get("url") or "")) if existing else None
@@ -864,13 +869,11 @@ def cmd_discover() -> dict[str, Any]:
         except OSError:
             pass
 
-    # 2. Check local mDNS HTTP/HTTPS services via avahi-browse if available
+    # 2. Check local mDNS HTTPS services via avahi-browse if available
     avahi = shutil.which("avahi-browse")
     if avahi:
-        for svc, scheme in (("_https._tcp", "https"), ("_http._tcp", "http")):
-            rc, out = _run_bounded([avahi, "-r", "-t", "-p", svc], timeout=2.0)
-            if rc != 0:
-                continue
+        rc, out = _run_bounded([avahi, "-r", "-t", "-p", "_https._tcp"], timeout=2.0)
+        if rc == 0:
             for line in out.splitlines():
                 parts = line.split(";")
                 if len(parts) >= 9 and parts[0] == "=":
@@ -882,8 +885,7 @@ def cmd_discover() -> dict[str, Any]:
                         target = host or addr
                         if target and port.isdigit():
                             p_int = int(port)
-                            default_p = 443 if scheme == "https" else 80
-                            u = f"{scheme}://{target}" if p_int == default_p else f"{scheme}://{target}:{p_int}"
+                            u = f"https://{target}" if p_int == 443 else f"https://{target}:{p_int}"
                             add_candidate(f"{name} ({addr})", u)
 
     return {"ok": True, "candidates": found[:8]}
@@ -919,8 +921,11 @@ def main(argv: list[str]) -> int:
             payload = {}
         res = cmd_save_config(payload)
     elif ns.cmd == "clear-config":
-        delete_private_config()
-        res = {"ok": True, "configured": False}
+        ok_del, del_err = delete_private_config()
+        if ok_del:
+            res = {"ok": True, "configured": False}
+        else:
+            res = {"ok": False, "configured": os.path.exists(config_file_path()), "error": f"Could not remove saved credentials: {del_err}"}
     elif ns.cmd == "discover":
         res = cmd_discover()
     else:

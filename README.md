@@ -18,7 +18,7 @@ Read-only TrueNAS SCALE and TrueNAS CORE cockpit for the [Omarchy](https://omarc
 - **Strictly read-only:** NasLens only reads TrueNAS telemetry via the REST API v2.0 and never modifies pools, apps, shares, or system settings.
 - **Private `0600` credential storage:** Credentials are sent to the helper over `stdin` (never command-line arguments) and stored atomically (`mkstemp` + `fsync` + `os.replace`) in `~/.config/omarchy/nas-lens/config.json` with `0600` permissions, `O_NOFOLLOW | O_NONBLOCK`, and UID verification. Permissive legacy files are auto-tightened to `0600` and refused until re-saved.
 - **Origin-bound API key reuse:** Saved API keys are strictly bound to the exact normalized `(scheme, host, port)` origin — changing the TrueNAS host or port never reuses the previous host's key.
-- **Pre-request TOFU TLS certificate pinning:** Public hosts require HTTPS; private LAN/VPN hosts with self-signed certificates prompt you to inspect and pin the SHA-256 leaf fingerprint, and NasLens verifies the peer certificate before transmitting the `Authorization` header.
+- **Strict HTTPS & pre-request TOFU TLS certificate pinning:** HTTPS is strictly required for all TrueNAS connections so your API key is never transmitted over plaintext HTTP on any network. Self-signed TrueNAS certificates prompt you to verify and pin the SHA-256 leaf fingerprint, and NasLens verifies the peer certificate before sending the `Authorization` header.
 - **No-redirect & wall-clock bounded HTTP(S):** Redirects (`3xx`) are rejected, responses are capped at 512 KiB, and `read1()` chunk reads enforce strict monotonic wall-clock deadlines.
 - **Zero unsolicited discovery:** LAN mDNS lookup only runs when you explicitly click **Discover LAN**.
 
