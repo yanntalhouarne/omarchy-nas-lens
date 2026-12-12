@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.yanntalhouarne.nas-lens",
+  "name": "NasLens",
+  "version": "1.0.0",
+  "author": "Yann Talhouarne",
+  "license": "MIT",
+  "description": "Read-only TrueNAS SCALE and CORE cockpit for Omarchy: ZFS pool health and usage bars, drive temperatures, SCALE apps, SMB/NFS shares, snapshots, alerts, and TOFU TLS pinning",
+  "homepage": "https://github.com/yanntalhouarne/omarchy-nas-lens",
+  "repository": "https://github.com/yanntalhouarne/omarchy-nas-lens",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "NasLens",
+    "description": "Monitor TrueNAS ZFS pools, drive temperatures, SCALE apps, SMB/NFS shares, recent snapshots, and system alerts from the Omarchy bar with origin-bound API keys and TOFU TLS pinning",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  },
+  "settings": {
+    "defaults": {
+      "barDisplay": "icon",
+      "refreshIntervalSec": 30,
+      "warnUsagePct": 85,
+      "warnTempC": 50
+    },
+    "schema": [
+      {
+        "key": "barDisplay",
+        "type": "enum",
+        "label": "Bar indicator style",
+        "description": "Choose between a compact monochrome/status-tinted icon or a detailed pill showing pool usage or alert counts.",
+        "defaultValue": "icon",
+        "options": [
+          { "value": "icon", "label": "Compact icon only (tinted by pool/alert status)" },
+          { "value": "pill", "label": "Detailed pill (show pool usage or alerts)" }
+        ]
+      },
+      {
+        "key": "refreshIntervalSec",
+        "type": "integer",
+        "label": "Poll interval (seconds)",
+        "description": "How often NasLens refreshes TrueNAS pool, disk, app, and alert telemetry.",
+        "defaultValue": 30,
+        "min": 10,
+        "max": 300
+      },
+      {
+        "key": "warnUsagePct",
+        "type": "integer",
+        "label": "Pool capacity warning threshold (%)",
+        "description": "Highlight pools and tint the bar indicator when usage reaches or exceeds this percentage.",
+        "defaultValue": 85,
+        "min": 50,
+        "max": 98
+      },
+      {
+        "key": "warnTempC",
+        "type": "integer",
+        "label": "Drive temperature warning threshold (°C)",
+        "description": "Highlight drives and warn when any disk temperature reaches or exceeds this value.",
+        "defaultValue": 50,
+        "min": 35,
+        "max": 75
+      }
+    ]
+  }
+}
