@@ -18,14 +18,16 @@ Item {
   property string activeTab: "pools"
   property bool setupOpen: false
   property string barDisplayMode: "icon"
+  property bool readOnlyMode: false
   property bool configured: false
   property string savedUrl: ""
   property bool hasSavedKey: false
+  property string pastedApiKey: ""
   property int warnUsagePct: 85
   property int warnTempC: 50
   property int nowEpochSec: 0
 
-  property var serverInfo: ({ url: "", hostname: "", version: "", uptimeSec: 0 })
+  property var serverInfo: ({ url: "", hostname: "", version: "", uptimeSec: 0, cores: 0, load1m: 0, loadPct: 0, physMemBytes: 0 })
   property var poolsList: []
   property var disksList: []
   property var appsList: []
@@ -39,11 +41,13 @@ Item {
   property bool loadingSnapshot: false
   property bool savingConfig: false
   property bool discovering: false
+  property bool runningAppAction: false
   property string lastError: ""
   property string toastText: ""
   property bool toastIsError: false
 
   property bool showKeyPlain: false
+  property string armedAppKey: ""
 
   signal tabSelected(string tab)
   signal setupToggled()
@@ -51,6 +55,8 @@ Item {
   signal closeRequested()
   signal refreshRequested()
   signal saveConfigRequested(string url, string apiKey)
+  signal pasteApiKeyRequested()
+  signal appActionRequested(string appName, string action)
   signal trustCertRequested()
   signal disconnectRequested()
   signal discoverRequested()
@@ -74,6 +80,20 @@ Item {
 
   onSavedUrlChanged: {
     if (savedUrl && !urlInput.text) urlInput.text = savedUrl
+  }
+  onPastedApiKeyChanged: {
+    if (pastedApiKey) keyInput.text = pastedApiKey
+  }
+  onAppsListChanged: armedAppKey = ""
+  onActiveTabChanged: armedAppKey = ""
+  onOpenChanged: if (!open) armedAppKey = ""
+
+  function _handleAppAction(appName, currentState, action) {
+    var res = Model.resolveAppActionConfirm(armedAppKey, appName, currentState, action)
+    armedAppKey = res.nextArmedKey
+    if (res.execute) {
+      popup.appActionRequested(appName, action)
+    }
   }
 
   function _cardRadius() {
@@ -424,52 +444,90 @@ Item {
           }
         }
 
-        // API Key field
+        // API Key field (native Qt paste routed through bounded Python helper)
         Column {
           width: parent.width
           spacing: Style.space(3)
           PlainText { text: strings.t("setup.keyLabel"); color: popup.muted; font.family: Style.font.family; font.pixelSize: Math.max(9, Style.font.caption - 1) }
-          Rectangle {
+          RowLayout {
             width: parent.width
-            height: Style.space(28)
-            radius: Math.max(2, popup._cardRadius() - 2)
-            color: popup.inputBg
-            border.width: Style.spacing.hairline
-            border.color: keyInput.activeFocus ? popup.accent : popup.cardBorder
-            RowLayout {
-              anchors.fill: parent
-              anchors.leftMargin: Style.space(8)
-              anchors.rightMargin: Style.space(6)
-              spacing: Style.space(6)
-              TextInput {
-                id: keyInput
-                Layout.fillWidth: true
-                color: popup.fg
-                selectionColor: popup.accent
-                font.family: Style.font.family
-                font.pixelSize: Style.font.caption
-                echoMode: popup.showKeyPlain ? TextInput.Normal : TextInput.Password
-                clip: true
-                PlainText {
-                  visible: !keyInput.text
-                  anchors.verticalCenter: parent.verticalCenter
-                  text: strings.t("setup.keyPlaceholder")
-                  color: popup.muted
+            spacing: Style.space(6)
+            Rectangle {
+              Layout.fillWidth: true
+              height: Style.space(28)
+              radius: Math.max(2, popup._cardRadius() - 2)
+              color: popup.inputBg
+              border.width: Style.spacing.hairline
+              border.color: keyInput.activeFocus ? popup.accent : popup.cardBorder
+              RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: Style.space(8)
+                anchors.rightMargin: Style.space(6)
+                spacing: Style.space(6)
+                TextInput {
+                  id: keyInput
+                  Layout.fillWidth: true
+                  color: popup.fg
+                  selectionColor: popup.accent
                   font.family: Style.font.family
                   font.pixelSize: Style.font.caption
+                  echoMode: popup.showKeyPlain ? TextInput.Normal : TextInput.Password
+                  maximumLength: 512
+                  clip: true
+                  Keys.onShortcutOverride: function(event) {
+                    if (event.matches(StandardKey.Paste)
+                        || (event.key === Qt.Key_V && (event.modifiers & Qt.ControlModifier))
+                        || (event.key === Qt.Key_Insert && (event.modifiers & Qt.ShiftModifier))) {
+                      event.accepted = true
+                    }
+                  }
+                  Keys.onPressed: function(event) {
+                    if (event.matches(StandardKey.Paste)
+                        || (event.key === Qt.Key_V && (event.modifiers & Qt.ControlModifier))
+                        || (event.key === Qt.Key_Insert && (event.modifiers & Qt.ShiftModifier))) {
+                      event.accepted = true
+                      popup.pasteApiKeyRequested()
+                    }
+                  }
+                  MouseArea {
+                    anchors.fill: parent
+                    acceptedButtons: Qt.MiddleButton | Qt.RightButton
+                    onPressed: function(mouse) {
+                      mouse.accepted = true
+                      if (mouse.button === Qt.MiddleButton) popup.pasteApiKeyRequested()
+                    }
+                  }
+                  PlainText {
+                    visible: !keyInput.text
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: strings.t("setup.keyPlaceholder")
+                    color: popup.muted
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+                  }
+                }
+                PlainText {
+                  text: popup.showKeyPlain ? "󰈉" : "󰈈"
+                  color: popup.muted
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.bodySmall
+                  MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: popup.showKeyPlain = !popup.showKeyPlain
+                  }
                 }
               }
-              PlainText {
-                text: popup.showKeyPlain ? "󰈉" : "󰈈"
-                color: popup.muted
-                font.family: Style.font.family
-                font.pixelSize: Style.font.bodySmall
-                MouseArea {
-                  anchors.fill: parent
-                  cursorShape: Qt.PointingHandCursor
-                  onClicked: popup.showKeyPlain = !popup.showKeyPlain
-                }
-              }
+            }
+            Button {
+              text: strings.t("action.paste")
+              fontSize: Math.max(9, Style.font.caption - 1)
+              bordered: true
+              horizontalPadding: Style.space(8)
+              verticalPadding: Style.space(3)
+              foreground: popup.accent
+              accent: popup.accent
+              onClicked: popup.pasteApiKeyRequested()
             }
           }
         }
@@ -596,6 +654,55 @@ Item {
       visible: !popup.showSetupDrawer && popup.activeTab === "pools"
       width: parent.width
       spacing: Style.space(7)
+
+      // v1.1.0 Live System Vitals Strip (CPU Load / RAM / Uptime)
+      RowLayout {
+        visible: Boolean(popup.serverInfo && (Number(popup.serverInfo.cores) > 0 || Number(popup.serverInfo.physMemBytes) > 0 || Number(popup.serverInfo.uptimeSec) > 0))
+        width: parent.width
+        spacing: Style.space(6)
+
+        Repeater {
+          model: [
+            {
+              label: strings.t("vitals.cpuLoad"),
+              val: (popup.serverInfo && Number(popup.serverInfo.cores) > 0)
+                ? (String(popup.serverInfo.load1m || 0) + " (" + String(popup.serverInfo.loadPct || 0) + "%)")
+                : "—",
+              col: (popup.serverInfo && Number(popup.serverInfo.loadPct) >= 85) ? popup.warnCol : popup.accent
+            },
+            {
+              label: strings.t("vitals.ram"),
+              val: (popup.serverInfo && Number(popup.serverInfo.physMemBytes) > 0)
+                ? Model.formatBytes(popup.serverInfo.physMemBytes)
+                : "—",
+              col: popup.fg
+            },
+            {
+              label: strings.t("vitals.uptime"),
+              val: (popup.serverInfo && Number(popup.serverInfo.uptimeSec) > 0)
+                ? Model.formatUptime(popup.serverInfo.uptimeSec)
+                : "—",
+              col: popup.okCol
+            }
+          ]
+          delegate: Rectangle {
+            required property var modelData
+            Layout.fillWidth: true
+            Layout.preferredWidth: 1
+            implicitHeight: Style.space(38)
+            radius: Math.max(2, popup._cardRadius() - 2)
+            color: popup.cardBg
+            border.width: Style.spacing.hairline
+            border.color: popup.cardBorder
+            Column {
+              anchors.centerIn: parent
+              spacing: 1
+              PlainText { anchors.horizontalCenter: parent.horizontalCenter; text: modelData.val; color: modelData.col; font.family: Style.font.family; font.pixelSize: Style.font.caption; font.bold: true }
+              PlainText { anchors.horizontalCenter: parent.horizontalCenter; text: modelData.label; color: popup.muted; font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 2) }
+            }
+          }
+        }
+      }
 
       RowLayout {
         width: parent.width
@@ -899,6 +1006,46 @@ Item {
                 font.family: Style.font.family
                 font.pixelSize: Math.max(8, Style.font.caption - 2)
                 font.bold: true
+              }
+              // Action-bound 2-click SCALE App Start/Stop/Restart controls
+              Button {
+                visible: !popup.readOnlyMode && !aRow.running
+                readonly property bool armed: popup.armedAppKey === Model.appConfirmKey(aRow.modelData.name, "start")
+                text: armed ? strings.t("action.confirmStart") : strings.t("action.start")
+                fontSize: Math.max(8, Style.font.caption - 2)
+                bordered: true
+                horizontalPadding: Style.space(6)
+                verticalPadding: Style.space(1)
+                foreground: armed ? popup.okCol : popup.fg
+                accent: popup.okCol
+                enabled: !popup.runningAppAction
+                onClicked: popup._handleAppAction(aRow.modelData.name, aRow.modelData.state, "start")
+              }
+              Button {
+                visible: !popup.readOnlyMode && aRow.running
+                readonly property bool armed: popup.armedAppKey === Model.appConfirmKey(aRow.modelData.name, "redeploy")
+                text: armed ? strings.t("action.confirmRestart") : strings.t("action.restart")
+                fontSize: Math.max(8, Style.font.caption - 2)
+                bordered: true
+                horizontalPadding: Style.space(6)
+                verticalPadding: Style.space(1)
+                foreground: armed ? popup.warnCol : popup.muted
+                accent: popup.warnCol
+                enabled: !popup.runningAppAction
+                onClicked: popup._handleAppAction(aRow.modelData.name, aRow.modelData.state, "redeploy")
+              }
+              Button {
+                visible: !popup.readOnlyMode && aRow.running
+                readonly property bool armed: popup.armedAppKey === Model.appConfirmKey(aRow.modelData.name, "stop")
+                text: armed ? strings.t("action.confirmStop") : strings.t("action.stop")
+                fontSize: Math.max(8, Style.font.caption - 2)
+                bordered: true
+                horizontalPadding: Style.space(6)
+                verticalPadding: Style.space(1)
+                foreground: armed ? popup.critCol : popup.muted
+                accent: popup.critCol
+                enabled: !popup.runningAppAction
+                onClicked: popup._handleAppAction(aRow.modelData.name, aRow.modelData.state, "stop")
               }
               Button {
                 visible: Boolean(aRow.modelData.portalUrl)

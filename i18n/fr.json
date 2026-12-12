@@ -54,5 +54,18 @@
   "toast.discovered": "%1 hôte(s) candidat(s) trouvé(s)",
   "toast.noHosts": "Aucun serveur TrueNAS trouvé sur le réseau local",
   "toast.pinned": "Certificat TLS épinglé pour %1",
+  "toast.appAction": "Action %1 envoyée à %2",
+  "action.paste": "Coller",
+  "action.start": "Démarrer",
+  "action.stop": "Arrêter",
+  "action.restart": "Relancer",
+  "action.confirmStart": "Confirmer démarrage",
+  "action.confirmStop": "Confirmer arrêt",
+  "action.confirmRestart": "Confirmer relance",
+  "vitals.cpuLoad": "Charge CPU (1m)",
+  "vitals.ram": "RAM système",
+  "vitals.uptime": "Disponibilité",
+  "notify.degraded": "%1 a %2 pool(s) ZFS dégradé(s)",
+  "notify.hotDrive": "%1 température disque à %2°C",
   "error.requestFailed": "Impossible de joindre le serveur TrueNAS."
 }

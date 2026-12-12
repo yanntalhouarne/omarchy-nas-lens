@@ -85,6 +85,26 @@ function formatAge(epochSec, nowEpochSec) {
   return Math.floor(diff / 86400) + "d"
 }
 
+function appConfirmKey(appName, action) {
+  var a = String(appName || "").trim()
+  var act = String(action || "").trim().toLowerCase()
+  if (!a || (act !== "start" && act !== "stop" && act !== "redeploy")) return ""
+  return "app:" + a + ":" + act
+}
+
+function resolveAppActionConfirm(armedKey, appName, currentState, action) {
+  var st = String(currentState || "").toUpperCase()
+  var isRunning = st === "RUNNING" || st === "ACTIVE"
+  var act = String(action || "").trim().toLowerCase()
+  // Reject stale state flips between clicks!
+  if (act === "start" && isRunning) return { execute: false, nextArmedKey: "" }
+  if ((act === "stop" || act === "redeploy") && !isRunning) return { execute: false, nextArmedKey: "" }
+  var key = appConfirmKey(appName, act)
+  if (!key) return { execute: false, nextArmedKey: "" }
+  if (armedKey === key) return { execute: true, nextArmedKey: "" }
+  return { execute: false, nextArmedKey: key }
+}
+
 function computeBarState(configured, summary, warnUsagePct, warnTempC) {
   if (!configured) return "idle"
   var s = summary || {}
@@ -142,7 +162,11 @@ function buildDemoState() {
       url: "https://truenas.local",
       hostname: "truenas-scale",
       version: "TrueNAS-SCALE-24.10.2",
-      uptimeSec: 18 * 86400 + 7 * 3600
+      uptimeSec: 18 * 86400 + 7 * 3600,
+      cores: 8,
+      load1m: 1.42,
+      loadPct: 18,
+      physMemBytes: 64 * GiB
     },
     pools: [
       {

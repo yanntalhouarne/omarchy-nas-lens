@@ -6,16 +6,17 @@ Read-only TrueNAS SCALE and TrueNAS CORE cockpit for the [Omarchy](https://omarc
 
 ## Features
 
-- **ZFS Pools & Drive Thermals (`Pools` tab):** Displays pool ONLINE/DEGRADED health badges, used/total capacity with threshold-tinted usage bars, disk counts, and a 2-column drive thermal grid highlighting warm or hot drives.
-- **Apps & Shares (`Apps & Shares` tab):** Lists TrueNAS SCALE apps (supports both Electric Eel `/api/v2.0/app` and earlier `/api/v2.0/chart/release`) with status dots, version, update badge, and 1-click portal open, plus active SMB and NFS shares.
-- **Snapshots & Alerts (`Snapshots & Alerts` tab):** Shows active TrueNAS system alerts sorted by severity alongside recent ZFS snapshots with used space and creation age.
+- **Live System Vitals & ZFS Pools (`Pools` tab, `v1.1.0`):** Displays a CPU Load / System RAM / Uptime vitals strip alongside ZFS pool ONLINE/DEGRADED health badges, used/total capacity bars, disk counts, and a 2-column drive thermal grid.
+- **Apps & Shares (`Apps & Shares` tab):** Lists TrueNAS SCALE apps (supports both Electric Eel `/api/v2.0/app` and earlier `/api/v2.0/chart/release`) with status dots, version, update badge, action-bound 2-click **Start / Restart / Stop** controls (hideable via `readOnlyMode`), and 1-click portal open, plus active SMB and NFS shares.
+- **Snapshots, Alerts & Opt-In Desktop Notifications (`Alerts` tab):** Shows active TrueNAS system alerts sorted by severity alongside recent ZFS snapshots, with optional `desktopNotifications` (`notify-send`) when a pool degrades or a drive reaches `warnTempC`.
 - **In-panel Setup & On-Demand LAN Discovery:** Enter your TrueNAS URL and API key directly inside the panel (with built-in TrueNAS Web UI instructions) or click **Discover LAN** to probe local mDNS (`truenas.local`) on demand.
 - **Selectable bar indicator:** Compact monochrome icon by default (tinted by connected/warning/critical status), or toggle the inline `Icon` / `Pill` switcher in the header to display live pool usage or alert counts in the bar.
 - **7 built-in languages:** English, Danish, German, Spanish, French, Japanese, and Brazilian Portuguese.
 
 ## Security & Privacy
 
-- **Strictly read-only:** NasLens only reads TrueNAS telemetry via the REST API v2.0 and never modifies pools, apps, shares, or system settings.
+- **Action-bound 2-click app controls & read-only mode:** App Start/Stop/Restart confirmations are strictly bound to exact `(appName, state, action)` tuples, clear automatically on live updates, and can be disabled completely via `readOnlyMode: true`.
+- **Bounded clipboard paste:** API key pasting (`Paste` button, `Ctrl+V`, `Shift+Insert`, middle-click) is routed through the helper with a 512-byte cap, 1.5s deadline, and key-format validation before returning text to QML.
 - **Private `0600` credential storage:** Credentials are sent to the helper over `stdin` (never command-line arguments) and stored atomically (`mkstemp` + `fsync` + `os.replace`) in `~/.config/omarchy/nas-lens/config.json` with `0600` permissions, `O_NOFOLLOW | O_NONBLOCK`, and UID verification. Permissive legacy files are auto-tightened to `0600` and refused until re-saved.
 - **Origin-bound API key reuse:** Saved API keys are strictly bound to the exact normalized `(scheme, host, port)` origin — changing the TrueNAS host or port never reuses the previous host's key.
 - **Strict HTTPS & pre-request TOFU TLS certificate pinning:** HTTPS is strictly required for all TrueNAS connections so your API key is never transmitted over plaintext HTTP on any network. Self-signed TrueNAS certificates prompt you to verify and pin the SHA-256 leaf fingerprint, and NasLens verifies the peer certificate before sending the `Authorization` header.

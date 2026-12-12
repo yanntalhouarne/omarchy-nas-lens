@@ -79,7 +79,7 @@ class MockTrueNasHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if self.path == "/api/v2.0/system/info":
-            self._send_json(200, {"hostname": "truenas-test", "version": "TrueNAS-SCALE-24.10.2", "uptime_seconds": 86400})
+            self._send_json(200, {"hostname": "truenas-test", "version": "TrueNAS-SCALE-24.10.2", "uptime_seconds": 86400, "cores": 8, "loadavg": [1.6, 1.2, 0.9], "physmem": 64 * 1024**3})
         elif self.path == "/api/v2.0/pool":
             self._send_json(200, [{
                 "name": "tank",
@@ -114,6 +114,8 @@ class MockTrueNasHandler(http.server.BaseHTTPRequestHandler):
             self.rfile.read(length)
         if self.path == "/api/v2.0/disk/temperatures":
             self._send_json(200, {"sda": 38})
+        elif self.path in ("/api/v2.0/app/start", "/api/v2.0/app/stop", "/api/v2.0/app/redeploy"):
+            self._send_json(200, {"ok": True})
         else:
             self._send_json(404, {})
 
@@ -213,7 +215,25 @@ class NasHelperTests(unittest.TestCase):
                 )
                 self.assertTrue(res["ok"], res)
                 self.assertEqual(res["server"]["hostname"], "truenas-test")
+                self.assertEqual(res["server"]["cores"], 8)
+                self.assertEqual(res["server"]["loadPct"], 20)
                 self.assertEqual(res["pools"][0]["usedPct"], 40)
+
+                # 3b. Guarded app action: read-only refused, bad name/action refused, valid stop works
+                ro = nh.cmd_app_action("plex", "stop", read_only=True, cfg_path=cfg)
+                self.assertFalse(ro["ok"])
+                bad = nh.cmd_app_action("../bad", "stop", read_only=False, cfg_path=cfg)
+                self.assertFalse(bad["ok"])
+                act = nh.cmd_app_action("plex", "stop", read_only=False, cfg_path=cfg)
+                self.assertTrue(act["ok"], act)
+                self.assertEqual(act["actionApp"], "plex")
+
+                # 3c. Bounded clipboard API key helper rejects oversized & stalled offers
+                big_clip = nh.cmd_read_key_clipboard(argv_override=[sys.executable, "-c", "print('K' * 2000)"], timeout=1.5, max_bytes=512)
+                self.assertFalse(big_clip["ok"])
+                self.assertIn("size limit", big_clip["error"].lower())
+                good_clip = nh.cmd_read_key_clipboard(argv_override=[sys.executable, "-c", "print('1-AbCdEfGhIjKlMnOpQrStUvWx')"], timeout=1.5, max_bytes=512)
+                self.assertTrue(good_clip["ok"], good_clip)
                 self.assertEqual(res["disks"][0]["tempC"], 38)
                 self.assertEqual(res["apps"][0]["name"], "plex")
                 self.assertEqual(len(res["shares"]), 2)

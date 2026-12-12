@@ -54,5 +54,18 @@
   "toast.discovered": "%1 mögliche Host(s) gefunden",
   "toast.noHosts": "Keine TrueNAS-Hosts im lokalen Netzwerk gefunden",
   "toast.pinned": "TLS-Zertifikat gepinnt für %1",
+  "toast.appAction": "%1 für %2 angefordert",
+  "action.paste": "Einfügen",
+  "action.start": "Start",
+  "action.stop": "Stopp",
+  "action.restart": "Neustart",
+  "action.confirmStart": "Start bestätigen",
+  "action.confirmStop": "Stopp bestätigen",
+  "action.confirmRestart": "Neustart bestätigen",
+  "vitals.cpuLoad": "CPU-Last (1m)",
+  "vitals.ram": "System-RAM",
+  "vitals.uptime": "Laufzeit",
+  "notify.degraded": "%1 hat %2 degradierte ZFS-Pools",
+  "notify.hotDrive": "%1 Laufwerkstemperatur erreichte %2°C",
   "error.requestFailed": "TrueNAS-Server nicht erreichbar."
 }

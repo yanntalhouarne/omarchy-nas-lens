@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "io.github.yanntalhouarne.nas-lens",
   "name": "NasLens",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "Yann Talhouarne",
   "license": "MIT",
-  "description": "Read-only TrueNAS SCALE and CORE cockpit for Omarchy: ZFS pool health and usage bars, drive temperatures, SCALE apps, SMB/NFS shares, snapshots, alerts, and TOFU TLS pinning",
+  "description": "TrueNAS SCALE and CORE cockpit for Omarchy: live CPU/RAM/uptime vitals, ZFS pool health and usage bars, drive thermals, guarded 2-click SCALE app controls, SMB/NFS shares, snapshots, alerts, and strict HTTPS TOFU TLS pinning",
   "homepage": "https://github.com/yanntalhouarne/omarchy-nas-lens",
   "repository": "https://github.com/yanntalhouarne/omarchy-nas-lens",
   "kinds": [
@@ -26,7 +26,9 @@
       "barDisplay": "icon",
       "refreshIntervalSec": 30,
       "warnUsagePct": 85,
-      "warnTempC": 50
+      "warnTempC": 50,
+      "readOnlyMode": false,
+      "desktopNotifications": false
     },
     "schema": [
       {
@@ -66,6 +68,20 @@
         "defaultValue": 50,
         "min": 35,
         "max": 75
+      },
+      {
+        "key": "readOnlyMode",
+        "type": "boolean",
+        "label": "Read-only mode",
+        "description": "Hide TrueNAS app Start/Stop/Restart controls and refuse all mutating API actions.",
+        "defaultValue": false
+      },
+      {
+        "key": "desktopNotifications",
+        "type": "boolean",
+        "label": "Desktop alert notifications",
+        "description": "Send a desktop notification when a ZFS pool degrades or a drive exceeds your temperature threshold.",
+        "defaultValue": false
       }
     ]
   }

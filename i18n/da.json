@@ -54,5 +54,18 @@
   "toast.discovered": "Fandt %1 mulige værter",
   "toast.noHosts": "Ingen TrueNAS-værter fundet på lokalt netværk",
   "toast.pinned": "TLS-certifikat fastgjort for %1",
+  "toast.appAction": "Sendte %1 til %2",
+  "action.paste": "Indsæt",
+  "action.start": "Start",
+  "action.stop": "Stop",
+  "action.restart": "Genstart",
+  "action.confirmStart": "Bekræft start",
+  "action.confirmStop": "Bekræft stop",
+  "action.confirmRestart": "Bekræft genstart",
+  "vitals.cpuLoad": "CPU-belastning",
+  "vitals.ram": "System-RAM",
+  "vitals.uptime": "Oppetid",
+  "notify.degraded": "%1 har %2 forringede ZFS-puljer",
+  "notify.hotDrive": "%1 drevtemperatur nåede %2°C",
   "error.requestFailed": "Kunne ikke nå TrueNAS-serveren."
 }

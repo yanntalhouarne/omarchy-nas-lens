@@ -21,13 +21,15 @@ BarWidget {
   readonly property int refreshIntervalSec: Math.max(10, Math.min(300, Math.round(Number(setting("refreshIntervalSec", 30)) || 30)))
   readonly property int warnUsagePct: Math.max(50, Math.min(98, Math.round(Number(setting("warnUsagePct", 85)) || 85)))
   readonly property int warnTempC: Math.max(35, Math.min(75, Math.round(Number(setting("warnTempC", 50)) || 50)))
+  readonly property bool readOnlyMode: setting("readOnlyMode", false) === true
+  readonly property bool desktopNotifications: setting("desktopNotifications", false) === true
 
   property bool configured: false
   property bool pollSuppressed: false
   property string savedUrl: ""
   property bool hasSavedKey: false
   property int nowEpochSec: 0
-  property var serverInfo: ({ url: "", hostname: "", version: "", uptimeSec: 0 })
+  property var serverInfo: ({ url: "", hostname: "", version: "", uptimeSec: 0, cores: 0, load1m: 0, loadPct: 0, physMemBytes: 0 })
   property var poolsList: []
   property var disksList: []
   property var appsList: []
@@ -39,10 +41,13 @@ BarWidget {
   property var untrustedCertInfo: null
   property string pendingSaveUrl: ""
   property string pendingSaveKey: ""
+  property string pastedApiKey: ""
+  property string lastNotifySignature: ""
 
   property bool loadingSnapshot: false
   property bool savingConfig: false
   property bool discovering: false
+  property bool runningAppAction: false
   property string lastError: ""
   property string toastText: ""
   property bool toastIsError: false
@@ -117,6 +122,21 @@ BarWidget {
     if (d.summary) root.summaryInfo = d.summary
     root.lastError = ""
     root.untrustedCertInfo = null
+    if (root.desktopNotifications && !root.demoMode && d.summary) {
+      var deg = Number(d.summary.degradedPools) || 0
+      var hot = Number(d.summary.maxTempC) >= root.warnTempC ? Number(d.summary.maxTempC) : 0
+      var sig = deg > 0 ? ("deg:" + deg) : (hot > 0 ? ("hot:" + hot) : "")
+      if (sig && sig !== root.lastNotifySignature) {
+        root.lastNotifySignature = sig
+        var host = (d.server && d.server.hostname) || "TrueNAS"
+        var body = deg > 0
+          ? strings.t("notify.degraded").arg(host).arg(deg)
+          : strings.t("notify.hotDrive").arg(host).arg(hot)
+        Quickshell.execDetached(["notify-send", "--app-name=NasLens", "--", strings.t("plugin.name"), Model.truncateText(body, 140)])
+      } else if (!sig) {
+        root.lastNotifySignature = ""
+      }
+    }
   }
 
   function open(tab) {
@@ -189,6 +209,32 @@ BarWidget {
     discoverProc.running = true
   }
 
+  function pasteApiKey() {
+    if (demoMode || pasteKeyProc.running) return
+    lastError = ""
+    pasteKeyProc.buf = ""
+    pasteKeyProc.command = ["python3", "-B", helperPath, "read-key-clipboard"]
+    pasteKeyProc.running = true
+    pasteKeyWatchdog.restart()
+  }
+
+  function runAppAction(appName, action) {
+    if (readOnlyMode || !appName || !action) return
+    if (demoMode) {
+      _showToast(strings.t("toast.appAction").arg(action).arg(appName), false)
+      return
+    }
+    if (appProc.running) return
+    runningAppAction = true
+    lastError = ""
+    appProc.buf = ""
+    var cmd = ["python3", "-B", helperPath, "app-action", "--app", String(appName), "--action", String(action)]
+    if (readOnlyMode) cmd.push("--read-only")
+    appProc.command = cmd
+    appProc.running = true
+    appWatchdog.restart()
+  }
+
   function openWebUrl(rawUrl) {
     var url = Model.sanitizeWebUrl(rawUrl)
     if (!url) return
@@ -206,6 +252,8 @@ BarWidget {
   Component.onDestruction: {
     snapshotWatchdog.stop()
     saveWatchdog.stop()
+    pasteKeyWatchdog.stop()
+    appWatchdog.stop()
     if (statusProc.running) statusProc.running = false
     if (snapshotProc.running) snapshotProc.running = false
     if (saveProc.running) {
@@ -215,6 +263,8 @@ BarWidget {
     }
     if (discoverProc.running) discoverProc.running = false
     if (clearProc.running) clearProc.running = false
+    if (pasteKeyProc.running) pasteKeyProc.running = false
+    if (appProc.running) appProc.running = false
   }
 
   Timer {
@@ -381,6 +431,71 @@ BarWidget {
     }
   }
 
+  Timer {
+    id: pasteKeyWatchdog
+    interval: 4000
+    onTriggered: {
+      if (pasteKeyProc.running) {
+        pasteKeyProc.running = false
+        pasteKeyProc.buf = ""
+        root.lastError = strings.t("error.requestFailed")
+      }
+    }
+  }
+
+  Timer {
+    id: appWatchdog
+    interval: 16000
+    onTriggered: {
+      if (appProc.running) {
+        appProc.running = false
+        appProc.buf = ""
+        root.runningAppAction = false
+        root.lastError = strings.t("error.requestFailed")
+      }
+    }
+  }
+
+  Process {
+    id: pasteKeyProc
+    property string buf: ""
+    stdout: SplitParser { onRead: function(line) { pasteKeyProc.buf += line } }
+    onExited: function(code) {
+      pasteKeyWatchdog.stop()
+      var d = null
+      try { d = JSON.parse(pasteKeyProc.buf || "{}") } catch (e) {}
+      if (code === 0 && d && d.ok && d.apiKey) {
+        root.lastError = ""
+        root.pastedApiKey = ""
+        root.pastedApiKey = String(d.apiKey)
+      } else {
+        root.lastError = (d && d.error) ? String(d.error) : strings.t("error.requestFailed")
+      }
+    }
+  }
+
+  Process {
+    id: appProc
+    property string buf: ""
+    stdout: SplitParser { onRead: function(line) { appProc.buf += line } }
+    onExited: function(code) {
+      appWatchdog.stop()
+      root.runningAppAction = false
+      var d = null
+      try { d = JSON.parse(appProc.buf || "{}") } catch (e) {}
+      if (code === 0 && d && d.ok) {
+        root._applySnapshotData(d)
+        root._showToast(strings.t("toast.appAction").arg(d.actionKind || "").arg(d.actionApp || ""), false)
+      } else {
+        if (d && d.tlsUntrusted && d.certInfo) {
+          root.untrustedCertInfo = d.certInfo
+          root.setupOpen = true
+        }
+        root.lastError = (d && d.error) ? String(d.error) : strings.t("error.requestFailed")
+      }
+    }
+  }
+
   Process {
     id: discoverProc
     property string buf: ""
@@ -511,9 +626,11 @@ BarWidget {
       activeTab: root.activeTab
       setupOpen: root.setupOpen
       barDisplayMode: root.barDisplayMode
+      readOnlyMode: root.readOnlyMode
       configured: root.effectiveConfigured
       savedUrl: root.savedUrl
       hasSavedKey: root.hasSavedKey
+      pastedApiKey: root.pastedApiKey
       warnUsagePct: root.warnUsagePct
       warnTempC: root.warnTempC
       nowEpochSec: root.effectiveNowEpoch
@@ -530,6 +647,7 @@ BarWidget {
       loadingSnapshot: root.loadingSnapshot
       savingConfig: root.savingConfig
       discovering: root.discovering
+      runningAppAction: root.runningAppAction
       lastError: root.lastError
       toastText: root.toastText
       toastIsError: root.toastIsError
@@ -540,6 +658,8 @@ BarWidget {
       onCloseRequested: root.close()
       onRefreshRequested: root.refreshSnapshot(true)
       onSaveConfigRequested: function(u, k) { root.saveConfig(u, k, "") }
+      onPasteApiKeyRequested: root.pasteApiKey()
+      onAppActionRequested: function(app, act) { root.runAppAction(app, act) }
       onTrustCertRequested: root.trustAndPinCert()
       onDisconnectRequested: root.disconnectServer()
       onDiscoverRequested: root.discoverLan()

@@ -42,6 +42,8 @@ MAX_SUBPROC_BYTES = 128 * 1024
 DEFAULT_TIMEOUT_SEC = 5.0
 HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$")
 SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+APP_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+API_KEY_CLIP_RE = re.compile(r"^[A-Za-z0-9._~:/+=-]{12,512}$")
 SAFE_HTTP_URL_RE = re.compile(r"^https?://[A-Za-z0-9.\[\]:-]{1,180}(?:/[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=-]{0,200})?$")
 CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
 
@@ -444,6 +446,16 @@ def normalize_snapshot(
     hostname = clean_text(sinfo.get("hostname") or urllib.parse.urlparse(base_url).hostname or "TrueNAS", 48)
     version = clean_text(sinfo.get("version") or "", 48)
     uptime_sec = max(0, _parse_int(sinfo.get("uptime_seconds")))
+    cores = max(0, _parse_int(sinfo.get("cores")))
+    physmem = max(0, _parse_int(sinfo.get("physmem")))
+    loadavg = sinfo.get("loadavg")
+    load1m = 0.0
+    if isinstance(loadavg, list) and loadavg:
+        try:
+            load1m = max(0.0, round(float(loadavg[0]), 2))
+        except (TypeError, ValueError):
+            load1m = 0.0
+    load_pct = min(100, int(round((load1m / cores) * 100.0))) if cores > 0 else 0
 
     # Map root dataset used/available bytes by pool name
     ds_by_name: dict[str, dict[str, Any]] = {}
@@ -597,6 +609,10 @@ def normalize_snapshot(
             "hostname": hostname,
             "version": version,
             "uptimeSec": uptime_sec,
+            "cores": cores,
+            "load1m": load1m,
+            "loadPct": load_pct,
+            "physMemBytes": physmem,
         },
         "pools": pools,
         "disks": disks,
@@ -801,7 +817,8 @@ def _run_bounded(argv: list[str], timeout: float = 2.5, max_bytes: int = MAX_SUB
             rem = deadline - time.monotonic()
             if rem <= 0:
                 proc.kill()
-                break
+                proc.wait(timeout=1.0)
+                return 124, ""
             ev = sel.select(timeout=min(0.15, rem))
             if not ev:
                 if proc.poll() is not None:
@@ -817,8 +834,8 @@ def _run_bounded(argv: list[str], timeout: float = 2.5, max_bytes: int = MAX_SUB
                     continue
                 if total + len(part) > max_bytes:
                     proc.kill()
-                    sel.unregister(key.fileobj)
-                    break
+                    proc.wait(timeout=1.0)
+                    return 122, ""
                 chunks.append(part)
                 total += len(part)
         try:
@@ -882,6 +899,62 @@ def cmd_discover() -> dict[str, Any]:
     return {"ok": True, "candidates": found[:8]}
 
 
+def cmd_app_action(app_name: str, action: str, read_only: bool = False, cfg_path: str | None = None) -> dict[str, Any]:
+    if read_only:
+        return {"ok": False, "error": "Read-only mode is enabled."}
+    app = str(app_name or "").strip()
+    act = str(action or "").strip().lower()
+    if not APP_NAME_RE.match(app) or act not in ("start", "stop", "redeploy"):
+        return {"ok": False, "error": "Invalid app name or action."}
+    cfg, warn = read_private_config(cfg_path)
+    if warn or not cfg.get("url") or not cfg.get("apiKey"):
+        return {"ok": False, "error": "TrueNAS server is not configured."}
+    url = str(cfg["url"])
+    api_key = str(cfg["apiKey"])
+    pin = normalize_sha256(str(cfg.get("pinnedCertSha256") or ""))
+    try:
+        st, _ = _http_json_request(
+            url, f"/api/v2.0/app/{act}", api_key, method="POST",
+            body_obj={"app_name": app}, pinned_sha256=pin, timeout_sec=8.0,
+        )
+        if st >= 400:
+            return {"ok": False, "error": f"TrueNAS app {act} failed (HTTP {st})."}
+        snap = _fetch_truenas_snapshot(url, api_key, pin, full=True)
+        snap["actionApp"] = app
+        snap["actionKind"] = act
+        return snap
+    except NasTlsUntrustedError as exc:
+        return {"ok": False, "tlsUntrusted": True, "certInfo": exc.cert_info, "error": str(exc)}
+    except NasRequestError as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def cmd_read_key_clipboard(
+    argv_override: list[str] | None = None,
+    timeout: float = 1.5,
+    max_bytes: int = 512,
+) -> dict[str, Any]:
+    """Read a TrueNAS API key from clipboard with strict byte cap, deadline, and validation."""
+    if argv_override is not None:
+        argv = argv_override
+    else:
+        wl_paste = shutil.which("wl-paste")
+        if not wl_paste:
+            return {"ok": False, "error": "wl-paste is not installed."}
+        argv = [wl_paste, "--no-newline", "--type", "text/plain"]
+    rc, out = _run_bounded(argv, timeout=timeout, max_bytes=max_bytes)
+    if rc == 124:
+        return {"ok": False, "error": "Clipboard read timed out."}
+    if rc == 122:
+        return {"ok": False, "error": "Clipboard content exceeds API key size limit."}
+    if rc != 0:
+        return {"ok": False, "error": "Clipboard is empty or unreadable."}
+    tok = out.strip()
+    if not API_KEY_CLIP_RE.match(tok):
+        return {"ok": False, "error": "Clipboard does not contain a valid TrueNAS API key."}
+    return {"ok": True, "apiKey": tok}
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="nas_helper.py", add_help=False)
     sub = parser.add_subparsers(dest="cmd")
@@ -891,6 +964,11 @@ def main(argv: list[str]) -> int:
     sub.add_parser("save-config")
     sub.add_parser("clear-config")
     sub.add_parser("discover")
+    sub.add_parser("read-key-clipboard")
+    p_app = sub.add_parser("app-action")
+    p_app.add_argument("--app", required=True)
+    p_app.add_argument("--action", required=True)
+    p_app.add_argument("--read-only", action="store_true")
 
     try:
         ns = parser.parse_args(argv)
@@ -919,6 +997,10 @@ def main(argv: list[str]) -> int:
             res = {"ok": False, "configured": os.path.exists(config_file_path()), "error": f"Could not remove saved credentials: {del_err}"}
     elif ns.cmd == "discover":
         res = cmd_discover()
+    elif ns.cmd == "read-key-clipboard":
+        res = cmd_read_key_clipboard()
+    elif ns.cmd == "app-action":
+        res = cmd_app_action(ns.app, ns.action, read_only=ns.read_only)
     else:
         res = {"ok": False, "error": "Unknown command."}
 

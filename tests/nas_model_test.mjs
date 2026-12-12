@@ -44,6 +44,23 @@ const tip = M.buildBarTooltip(true, { hostname: "<b>nas</b>" }, demo.summary, {
 })
 assert.ok(tip.includes("&lt;b&gt;nas&lt;/b&gt; · 1 alerts · 0 degraded"))
 
+// 2b. Action-bound 2-click SCALE app confirmation & state-flip rejection
+const armStop = M.resolveAppActionConfirm("", "plex", "RUNNING", "stop")
+assert.equal(armStop.execute, false)
+assert.equal(armStop.nextArmedKey, "app:plex:stop")
+// State flipped to STOPPED before second click -> MUST reject & clear!
+const flip = M.resolveAppActionConfirm(armStop.nextArmedKey, "plex", "STOPPED", "stop")
+assert.equal(flip.execute, false)
+assert.equal(flip.nextArmedKey, "")
+// Different app -> re-arms, never executes
+const other = M.resolveAppActionConfirm(armStop.nextArmedKey, "immich", "RUNNING", "stop")
+assert.equal(other.execute, false)
+assert.equal(other.nextArmedKey, "app:immich:stop")
+// Exact match executes
+const okStop = M.resolveAppActionConfirm(armStop.nextArmedKey, "plex", "RUNNING", "stop")
+assert.equal(okStop.execute, true)
+assert.equal(okStop.nextArmedKey, "")
+
 // 3. Static QML safety audit
 for (const fname of ["BarWidget.qml", "NasPanelContent.qml", "NasLensIcon.qml", "PlainText.qml"]) {
   const src = fs.readFileSync(path.join(ROOT, fname), "utf8")

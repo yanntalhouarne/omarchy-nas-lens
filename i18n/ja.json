@@ -54,5 +54,18 @@
   "toast.discovered": "%1 件の候補ホストを検出しました",
   "toast.noHosts": "ローカルネットワークに TrueNAS が見つかりませんでした",
   "toast.pinned": "%1 の TLS 証明書を固定しました",
+  "toast.appAction": "%2 に %1 を実行しました",
+  "action.paste": "貼付",
+  "action.start": "起動",
+  "action.stop": "停止",
+  "action.restart": "再起動",
+  "action.confirmStart": "起動を確認",
+  "action.confirmStop": "停止を確認",
+  "action.confirmRestart": "再起動を確認",
+  "vitals.cpuLoad": "CPU 負荷 (1分)",
+  "vitals.ram": "システム RAM",
+  "vitals.uptime": "稼働時間",
+  "notify.degraded": "%1 で %2 件の ZFS プールが劣化しています",
+  "notify.hotDrive": "%1 のドライブ温度が %2°C に達しました",
   "error.requestFailed": "TrueNAS サーバーに接続できませんでした。"
 }
