@@ -141,7 +141,7 @@ BarWidget {
   }
 
   function refreshSnapshot(full) {
-    if (demoMode || !configured || snapshotProc.running) return
+    if (demoMode || !configured || pollSuppressed || snapshotProc.running) return
     loadingSnapshot = true
     snapshotProc.buf = ""
     var cmd = ["python3", "-B", helperPath, "snapshot"]
