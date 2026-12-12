@@ -85,21 +85,32 @@ function formatAge(epochSec, nowEpochSec) {
   return Math.floor(diff / 86400) + "d"
 }
 
-function appConfirmKey(appName, action) {
-  var a = String(appName || "").trim()
-  var act = String(action || "").trim().toLowerCase()
-  if (!a || (act !== "start" && act !== "stop" && act !== "redeploy")) return ""
-  return "app:" + a + ":" + act
+function normalizeOriginKey(raw) {
+  var s = String(raw || "").trim()
+  var m = /^https:\/\/(\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+)(?::(\d{1,5}))?(?:\/|$)/.exec(s)
+  if (!m) return ""
+  var host = m[1].toLowerCase()
+  var port = m[2] ? Number(m[2]) : 443
+  if (!(port >= 1 && port <= 65535)) return ""
+  return "https://" + host + ":" + port
 }
 
-function resolveAppActionConfirm(armedKey, appName, currentState, action) {
+function appConfirmKey(serverUrl, appName, action) {
+  var orig = normalizeOriginKey(serverUrl)
+  var a = String(appName || "").trim()
+  var act = String(action || "").trim().toLowerCase()
+  if (!orig || !a || (act !== "start" && act !== "stop" && act !== "redeploy")) return ""
+  return "app:" + orig + ":" + a + ":" + act
+}
+
+function resolveAppActionConfirm(armedKey, serverUrl, appName, currentState, action) {
   var st = String(currentState || "").toUpperCase()
   var isRunning = st === "RUNNING" || st === "ACTIVE"
   var act = String(action || "").trim().toLowerCase()
   // Reject stale state flips between clicks!
   if (act === "start" && isRunning) return { execute: false, nextArmedKey: "" }
   if ((act === "stop" || act === "redeploy") && !isRunning) return { execute: false, nextArmedKey: "" }
-  var key = appConfirmKey(appName, act)
+  var key = appConfirmKey(serverUrl, appName, act)
   if (!key) return { execute: false, nextArmedKey: "" }
   if (armedKey === key) return { execute: true, nextArmedKey: "" }
   return { execute: false, nextArmedKey: key }

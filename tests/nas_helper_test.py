@@ -219,12 +219,20 @@ class NasHelperTests(unittest.TestCase):
                 self.assertEqual(res["server"]["loadPct"], 20)
                 self.assertEqual(res["pools"][0]["usedPct"], 40)
 
-                # 3b. Guarded app action: read-only refused, bad name/action refused, valid stop works
-                ro = nh.cmd_app_action("plex", "stop", read_only=True, cfg_path=cfg)
+                # 3b. Guarded app action: read-only, bad name, missing/mismatched origin refused; matching origin works
+                ro = nh.cmd_app_action("plex", "stop", expected_url=f"https://127.0.0.1:{port}", read_only=True, cfg_path=cfg)
                 self.assertFalse(ro["ok"])
-                bad = nh.cmd_app_action("../bad", "stop", read_only=False, cfg_path=cfg)
+                bad = nh.cmd_app_action("../bad", "stop", expected_url=f"https://127.0.0.1:{port}", read_only=False, cfg_path=cfg)
                 self.assertFalse(bad["ok"])
-                act = nh.cmd_app_action("plex", "stop", read_only=False, cfg_path=cfg)
+                missing_orig = nh.cmd_app_action("plex", "stop", expected_url="", read_only=False, cfg_path=cfg)
+                self.assertFalse(missing_orig["ok"])
+                wrong_orig = nh.cmd_app_action("plex", "stop", expected_url=f"https://127.0.0.1:{spy_port}", read_only=False, cfg_path=cfg)
+                self.assertFalse(wrong_orig["ok"])
+                self.assertTrue(wrong_orig.get("staleOrigin"))
+                stale_snap = nh.cmd_snapshot(full=True, expected_url=f"https://127.0.0.1:{spy_port}", cfg_path=cfg)
+                self.assertFalse(stale_snap["ok"])
+                self.assertTrue(stale_snap.get("staleOrigin"))
+                act = nh.cmd_app_action("plex", "stop", expected_url=f"https://127.0.0.1:{port}", read_only=False, cfg_path=cfg)
                 self.assertTrue(act["ok"], act)
                 self.assertEqual(act["actionApp"], "plex")
 

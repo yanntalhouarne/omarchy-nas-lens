@@ -44,20 +44,26 @@ const tip = M.buildBarTooltip(true, { hostname: "<b>nas</b>" }, demo.summary, {
 })
 assert.ok(tip.includes("&lt;b&gt;nas&lt;/b&gt; · 1 alerts · 0 degraded"))
 
-// 2b. Action-bound 2-click SCALE app confirmation & state-flip rejection
-const armStop = M.resolveAppActionConfirm("", "plex", "RUNNING", "stop")
+// 2b. Origin- & action-bound 2-click SCALE app confirmation & state-flip / server-switch rejection
+const srvA = "https://nas-a.local"
+const srvB = "https://nas-b.local"
+const armStop = M.resolveAppActionConfirm("", srvA, "plex", "RUNNING", "stop")
 assert.equal(armStop.execute, false)
-assert.equal(armStop.nextArmedKey, "app:plex:stop")
+assert.equal(armStop.nextArmedKey, "app:https://nas-a.local:443:plex:stop")
 // State flipped to STOPPED before second click -> MUST reject & clear!
-const flip = M.resolveAppActionConfirm(armStop.nextArmedKey, "plex", "STOPPED", "stop")
+const flip = M.resolveAppActionConfirm(armStop.nextArmedKey, srvA, "plex", "STOPPED", "stop")
 assert.equal(flip.execute, false)
 assert.equal(flip.nextArmedKey, "")
+// Different server with identically named app -> re-arms for srvB, NEVER executes on srvA key!
+const switched = M.resolveAppActionConfirm(armStop.nextArmedKey, srvB, "plex", "RUNNING", "stop")
+assert.equal(switched.execute, false)
+assert.equal(switched.nextArmedKey, "app:https://nas-b.local:443:plex:stop")
 // Different app -> re-arms, never executes
-const other = M.resolveAppActionConfirm(armStop.nextArmedKey, "immich", "RUNNING", "stop")
+const other = M.resolveAppActionConfirm(armStop.nextArmedKey, srvA, "immich", "RUNNING", "stop")
 assert.equal(other.execute, false)
-assert.equal(other.nextArmedKey, "app:immich:stop")
-// Exact match executes
-const okStop = M.resolveAppActionConfirm(armStop.nextArmedKey, "plex", "RUNNING", "stop")
+assert.equal(other.nextArmedKey, "app:https://nas-a.local:443:immich:stop")
+// Exact server + app + state + action match executes
+const okStop = M.resolveAppActionConfirm(armStop.nextArmedKey, srvA, "plex", "RUNNING", "stop")
 assert.equal(okStop.execute, true)
 assert.equal(okStop.nextArmedKey, "")
 

@@ -56,7 +56,7 @@ Item {
   signal refreshRequested()
   signal saveConfigRequested(string url, string apiKey)
   signal pasteApiKeyRequested()
-  signal appActionRequested(string appName, string action)
+  signal appActionRequested(string serverUrl, string appName, string action)
   signal trustCertRequested()
   signal disconnectRequested()
   signal discoverRequested()
@@ -77,10 +77,13 @@ Item {
   readonly property color inputBg: Qt.rgba(fg.r, fg.g, fg.b, 0.06)
 
   readonly property bool showSetupDrawer: setupOpen || !configured
+  readonly property string displayedServerUrl: String((serverInfo && serverInfo.url) || "")
 
   onSavedUrlChanged: {
+    armedAppKey = ""
     if (savedUrl && !urlInput.text) urlInput.text = savedUrl
   }
+  onServerInfoChanged: armedAppKey = ""
   onPastedApiKeyChanged: {
     if (pastedApiKey) keyInput.text = pastedApiKey
   }
@@ -89,10 +92,11 @@ Item {
   onOpenChanged: if (!open) armedAppKey = ""
 
   function _handleAppAction(appName, currentState, action) {
-    var res = Model.resolveAppActionConfirm(armedAppKey, appName, currentState, action)
+    var srvUrl = displayedServerUrl
+    var res = Model.resolveAppActionConfirm(armedAppKey, srvUrl, appName, currentState, action)
     armedAppKey = res.nextArmedKey
     if (res.execute) {
-      popup.appActionRequested(appName, action)
+      popup.appActionRequested(srvUrl, appName, action)
     }
   }
 
@@ -1010,7 +1014,7 @@ Item {
               // Action-bound 2-click SCALE App Start/Stop/Restart controls
               Button {
                 visible: !popup.readOnlyMode && !aRow.running
-                readonly property bool armed: popup.armedAppKey === Model.appConfirmKey(aRow.modelData.name, "start")
+                readonly property bool armed: popup.armedAppKey === Model.appConfirmKey(popup.displayedServerUrl, aRow.modelData.name, "start")
                 text: armed ? strings.t("action.confirmStart") : strings.t("action.start")
                 fontSize: Math.max(8, Style.font.caption - 2)
                 bordered: true
@@ -1023,7 +1027,7 @@ Item {
               }
               Button {
                 visible: !popup.readOnlyMode && aRow.running
-                readonly property bool armed: popup.armedAppKey === Model.appConfirmKey(aRow.modelData.name, "redeploy")
+                readonly property bool armed: popup.armedAppKey === Model.appConfirmKey(popup.displayedServerUrl, aRow.modelData.name, "redeploy")
                 text: armed ? strings.t("action.confirmRestart") : strings.t("action.restart")
                 fontSize: Math.max(8, Style.font.caption - 2)
                 bordered: true
@@ -1036,7 +1040,7 @@ Item {
               }
               Button {
                 visible: !popup.readOnlyMode && aRow.running
-                readonly property bool armed: popup.armedAppKey === Model.appConfirmKey(aRow.modelData.name, "stop")
+                readonly property bool armed: popup.armedAppKey === Model.appConfirmKey(popup.displayedServerUrl, aRow.modelData.name, "stop")
                 text: armed ? strings.t("action.confirmStop") : strings.t("action.stop")
                 fontSize: Math.max(8, Style.font.caption - 2)
                 bordered: true

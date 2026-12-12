@@ -783,7 +783,7 @@ def cmd_save_config(payload: dict[str, Any], cfg_path: str | None = None) -> dic
     return snap
 
 
-def cmd_snapshot(full: bool = False, cfg_path: str | None = None) -> dict[str, Any]:
+def cmd_snapshot(full: bool = False, expected_url: str = "", cfg_path: str | None = None) -> dict[str, Any]:
     cfg, warn = read_private_config(cfg_path)
     if warn == "permissive_remediated":
         return {"ok": False, "configured": False, "error": "Config permissions were tightened to 0600; please re-save your API key."}
@@ -792,6 +792,11 @@ def cmd_snapshot(full: bool = False, cfg_path: str | None = None) -> dict[str, A
     pin = normalize_sha256(str(cfg.get("pinnedCertSha256") or ""))
     if not url or not api_key:
         return {"ok": True, "configured": False, "pools": [], "disks": [], "apps": [], "shares": [], "alerts": [], "snapshots": [], "summary": {}}
+    if expected_url:
+        _, exp_origin = normalize_base_url(expected_url)
+        saved_origin = origin_key(url)
+        if not exp_origin or not saved_origin or exp_origin != saved_origin:
+            return {"ok": False, "configured": True, "staleOrigin": True, "error": "Configured TrueNAS server changed."}
     try:
         return _fetch_truenas_snapshot(url, api_key, pin, full=full)
     except NasTlsUntrustedError as exc:
@@ -899,17 +904,29 @@ def cmd_discover() -> dict[str, Any]:
     return {"ok": True, "candidates": found[:8]}
 
 
-def cmd_app_action(app_name: str, action: str, read_only: bool = False, cfg_path: str | None = None) -> dict[str, Any]:
+def cmd_app_action(
+    app_name: str,
+    action: str,
+    expected_url: str = "",
+    read_only: bool = False,
+    cfg_path: str | None = None,
+) -> dict[str, Any]:
     if read_only:
         return {"ok": False, "error": "Read-only mode is enabled."}
     app = str(app_name or "").strip()
     act = str(action or "").strip().lower()
     if not APP_NAME_RE.match(app) or act not in ("start", "stop", "redeploy"):
         return {"ok": False, "error": "Invalid app name or action."}
+    _, exp_origin = normalize_base_url(expected_url)
+    if not exp_origin:
+        return {"ok": False, "error": "Displayed server origin is required before running an app action."}
     cfg, warn = read_private_config(cfg_path)
     if warn or not cfg.get("url") or not cfg.get("apiKey"):
         return {"ok": False, "error": "TrueNAS server is not configured."}
     url = str(cfg["url"])
+    saved_origin = origin_key(url)
+    if not saved_origin or exp_origin != saved_origin:
+        return {"ok": False, "staleOrigin": True, "error": "TrueNAS server changed before action ran; refresh and confirm again."}
     api_key = str(cfg["apiKey"])
     pin = normalize_sha256(str(cfg.get("pinnedCertSha256") or ""))
     try:
@@ -961,6 +978,7 @@ def main(argv: list[str]) -> int:
     sub.add_parser("status")
     p_snap = sub.add_parser("snapshot")
     p_snap.add_argument("--full", action="store_true")
+    p_snap.add_argument("--expected-url", default="")
     sub.add_parser("save-config")
     sub.add_parser("clear-config")
     sub.add_parser("discover")
@@ -968,6 +986,7 @@ def main(argv: list[str]) -> int:
     p_app = sub.add_parser("app-action")
     p_app.add_argument("--app", required=True)
     p_app.add_argument("--action", required=True)
+    p_app.add_argument("--expected-url", required=True)
     p_app.add_argument("--read-only", action="store_true")
 
     try:
@@ -979,7 +998,7 @@ def main(argv: list[str]) -> int:
     if ns.cmd == "status":
         res = cmd_status()
     elif ns.cmd == "snapshot":
-        res = cmd_snapshot(full=ns.full)
+        res = cmd_snapshot(full=ns.full, expected_url=ns.expected_url)
     elif ns.cmd == "save-config":
         try:
             raw_in = sys.stdin.read(MAX_CONFIG_BYTES)
@@ -1000,7 +1019,7 @@ def main(argv: list[str]) -> int:
     elif ns.cmd == "read-key-clipboard":
         res = cmd_read_key_clipboard()
     elif ns.cmd == "app-action":
-        res = cmd_app_action(ns.app, ns.action, read_only=ns.read_only)
+        res = cmd_app_action(ns.app, ns.action, expected_url=ns.expected_url, read_only=ns.read_only)
     else:
         res = {"ok": False, "error": "Unknown command."}
 
