@@ -37,7 +37,7 @@ BarWidget {
   property var sharesList: []
   property var alertsList: []
   property var snapshotsList: []
-  property var summaryInfo: ({ totalPools: 0, degradedPools: 0, maxUsagePct: 0, maxTempC: -1, runningApps: 0, totalApps: 0, totalShares: 0, alertCount: 0, criticalAlerts: 0, warningAlerts: 0 })
+  property var summaryInfo: ({ totalPools: 0, degradedPools: 0, maxUsagePct: 0, totalUsedBytes: 0, totalCapacityBytes: 0, totalUsagePct: 0, maxTempC: -1, runningApps: 0, totalApps: 0, totalShares: 0, alertCount: 0, criticalAlerts: 0, warningAlerts: 0 })
   property var discoveredHosts: []
   property var untrustedCertInfo: null
   property string pendingSaveUrl: ""
@@ -663,7 +663,8 @@ BarWidget {
               var al = Number(s.alertCount) || 0
               if (al === 1) return strings.t("bar.alerts").arg(1)
               if (al > 1) return strings.t("bar.alertsPlural").arg(al)
-              return strings.t("bar.pools").arg(Number(s.maxUsagePct) || 0)
+              var pct = Number(s.totalCapacityBytes) > 0 ? (Number(s.totalUsagePct) || 0) : (Number(s.maxUsagePct) || 0)
+              return strings.t("bar.pools").arg(pct)
             }
             color: root.bar ? root.bar.barForeground : Commons.Color.foreground
             font.family: root.bar ? root.bar.fontFamily : Style.font.family

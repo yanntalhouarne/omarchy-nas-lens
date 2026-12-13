@@ -30,12 +30,24 @@ assert.equal(M.sanitizeWebUrl("https://truenas.local/../etc"), "")
 
 // 2. Bar state & tooltip neutralization
 const demo = M.buildDemoState()
+assert.equal(demo.summary.totalUsagePct, 60)
+assert.ok(demo.summary.totalCapacityBytes > demo.summary.totalUsedBytes)
+assert.equal(demo.shares[0].usedPct, 52)
+assert.equal(demo.shares[1].usedPct, 60)
+assert.equal(demo.shares[2].usedPct, 16)
 assert.equal(M.computeBarState(false, demo.summary, 85, 50), "idle")
 assert.equal(M.computeBarState(true, demo.summary, 85, 50), "warning")
 assert.equal(M.computeBarState(true, { degradedPools: 1, criticalAlerts: 0, warningAlerts: 0, maxUsagePct: 40, maxTempC: 35 }, 85, 50), "critical")
 assert.equal(M.computeBarState(true, { degradedPools: 0, criticalAlerts: 0, warningAlerts: 0, maxUsagePct: 50, maxTempC: 38 }, 85, 50), "ok")
 assert.equal(M.computeBarState(true, { degradedPools: 0, criticalAlerts: 0, warningAlerts: 0, maxUsagePct: 86, maxTempC: 38 }, 85, 50), "warning")
 assert.equal(M.computeBarState(true, { degradedPools: 0, criticalAlerts: 0, warningAlerts: 0, maxUsagePct: 40, maxTempC: 52 }, 85, 50), "warning")
+
+const healthyTip = M.buildBarTooltip(true, { hostname: "nas" }, { totalPools: 2, degradedPools: 0, alertCount: 0, maxUsagePct: 75, totalCapacityBytes: 1000, totalUsagePct: 60 }, {
+  title: "NasLens",
+  healthy: "%1 · %2 pools · %3% used",
+  hint: "Click"
+})
+assert.ok(healthyTip.includes("nas · 2 pools · 60% used"))
 
 const tip = M.buildBarTooltip(true, { hostname: "<b>nas</b>" }, demo.summary, {
   title: "NasLens",

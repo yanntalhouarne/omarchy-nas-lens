@@ -6,11 +6,11 @@ Read-only TrueNAS SCALE and TrueNAS CORE cockpit for the [Omarchy](https://omarc
 
 ## Features
 
-- **Live System Vitals & ZFS Pools (`Pools` tab, `v1.1.0`):** Displays a CPU Load / System RAM / Uptime vitals strip alongside ZFS pool ONLINE/DEGRADED health badges, used/total capacity bars, disk counts, and a 2-column drive thermal grid.
-- **Apps & Shares (`Apps & Shares` tab):** Lists TrueNAS SCALE apps (supports both Electric Eel `/api/v2.0/app` and earlier `/api/v2.0/chart/release`) with status dots, version, update badge, action-bound 2-click **Start / Restart / Stop** controls (hideable via `readOnlyMode`), and 1-click portal open, plus active SMB and NFS shares.
+- **Live System Vitals, Total Storage & ZFS Pools (`Pools` tab, `v1.2.0`):** Displays a CPU Load / System RAM / Uptime vitals strip, an aggregate **Total TrueNAS Storage** capacity bar (used / total + `%` across all pools), ZFS pool ONLINE/DEGRADED health badges, per-pool capacity bars, disk counts, and a 2-column drive thermal grid.
+- **Apps & Shares (`Apps & Shares` tab):** Lists TrueNAS SCALE apps (supports both Electric Eel `/api/v2.0/app` and earlier `/api/v2.0/chart/release`) with status dots, version, update badge, action-bound 2-click **Start / Restart / Stop** controls (hideable via `readOnlyMode`), and 1-click portal open, plus active SMB and NFS shares with **per-share ZFS dataset usage (`used / total`, `%`, and progress bar)**.
 - **Snapshots, Alerts & Opt-In Desktop Notifications (`Alerts` tab):** Shows active TrueNAS system alerts sorted by severity alongside recent ZFS snapshots, with optional `desktopNotifications` (`notify-send`) when a pool degrades or a drive reaches `warnTempC`.
 - **In-panel Setup & On-Demand LAN Discovery:** Enter your TrueNAS URL and API key directly inside the panel (with built-in TrueNAS Web UI instructions) or click **Discover LAN** to probe local mDNS (`truenas.local`) on demand.
-- **Selectable bar indicator:** Compact monochrome icon by default (tinted by connected/warning/critical status), or toggle the inline `Icon` / `Pill` switcher in the header to display live pool usage or alert counts in the bar.
+- **Selectable bar indicator:** Compact monochrome icon by default (tinted by connected/warning/critical status), or toggle the inline `Icon` / `Pill` switcher in the header to display live total TrueNAS storage usage `%` or alert counts in the bar.
 - **7 built-in languages:** English, Danish, German, Spanish, French, Japanese, and Brazilian Portuguese.
 
 ## Security & Privacy

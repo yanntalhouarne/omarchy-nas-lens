@@ -34,6 +34,7 @@
   "setup.discovered": "Detectado en la red local:",
   "setup.tlsTitle": "Certificado TLS no verificado",
   "setup.tlsBody": "El host %1 presentó un certificado no firmado por CAs del sistema. Verifica la huella SHA-256 antes de fijarlo:",
+  "pools.totalStorage": "Almacenamiento Total TrueNAS",
   "pools.sectionPools": "Pools ZFS",
   "pools.sectionDisks": "Temperaturas y Estado de Discos",
   "pools.empty": "TrueNAS no informó ningún pool ZFS.",

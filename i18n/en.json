@@ -34,6 +34,7 @@
   "setup.discovered": "Discovered on local network:",
   "setup.tlsTitle": "Untrusted TLS certificate detected",
   "setup.tlsBody": "Host %1 presented a certificate not signed by system CAs. Verify the SHA-256 fingerprint before pinning:",
+  "pools.totalStorage": "Total TrueNAS Storage",
   "pools.sectionPools": "ZFS Storage Pools",
   "pools.sectionDisks": "Drive Thermals & Health",
   "pools.empty": "No ZFS pools reported by TrueNAS.",

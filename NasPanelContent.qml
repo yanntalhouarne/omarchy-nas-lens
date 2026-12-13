@@ -192,7 +192,8 @@ Item {
             if (Number(s.alertCount) > 0) {
               return strings.t("header.alerts").arg(host).arg(Number(s.alertCount))
             }
-            return strings.t("header.summary").arg(host).arg(Number(s.totalPools) || 0).arg(Number(s.maxUsagePct) || 0)
+            var pct = Number(s.totalCapacityBytes) > 0 ? (Number(s.totalUsagePct) || 0) : (Number(s.maxUsagePct) || 0)
+            return strings.t("header.summary").arg(host).arg(Number(s.totalPools) || 0).arg(pct)
           }
           color: popup.muted
           font.family: Style.font.family
@@ -708,6 +709,74 @@ Item {
         }
       }
 
+      // Whole TrueNAS Total Storage Capacity Bar
+      Rectangle {
+        id: totStoreCard
+        visible: Boolean(popup.summaryInfo && Number(popup.summaryInfo.totalCapacityBytes) > 0)
+        readonly property int totPct: Math.max(0, Math.min(100, Number(popup.summaryInfo && popup.summaryInfo.totalUsagePct) || 0))
+        readonly property color totCol: totPct >= popup.warnUsagePct ? popup.warnCol : popup.accent
+        width: parent.width
+        implicitHeight: totStoreCol.implicitHeight + Style.space(12)
+        radius: Math.max(2, popup._cardRadius() - 2)
+        color: Qt.rgba(totCol.r, totCol.g, totCol.b, 0.08)
+        border.width: Style.spacing.hairline
+        border.color: Qt.rgba(totCol.r, totCol.g, totCol.b, 0.32)
+
+        Column {
+          id: totStoreCol
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
+          anchors.margins: Style.space(8)
+          spacing: Style.space(4)
+
+          RowLayout {
+            width: parent.width
+            spacing: Style.space(6)
+            PlainText {
+              text: "󰋊"
+              color: totStoreCard.totCol
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+            }
+            PlainText {
+              text: strings.t("pools.totalStorage")
+              color: popup.fg
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+              font.bold: true
+            }
+            Item { Layout.fillWidth: true }
+            PlainText {
+              text: Model.formatBytes(popup.summaryInfo ? popup.summaryInfo.totalUsedBytes : 0) + " / " + Model.formatBytes(popup.summaryInfo ? popup.summaryInfo.totalCapacityBytes : 0)
+              color: popup.muted
+              font.family: Style.font.family
+              font.pixelSize: Math.max(9, Style.font.caption - 1)
+            }
+            PlainText {
+              text: String(totStoreCard.totPct) + "%"
+              color: totStoreCard.totCol
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+              font.bold: true
+            }
+          }
+
+          Rectangle {
+            width: parent.width
+            height: Style.space(5)
+            radius: height / 2
+            color: Qt.rgba(popup.fg.r, popup.fg.g, popup.fg.b, 0.10)
+            Rectangle {
+              width: totStoreCard.totPct > 0 ? Math.max(height, parent.width * totStoreCard.totPct / 100) : 0
+              height: parent.height
+              radius: height / 2
+              color: totStoreCard.totCol
+            }
+          }
+        }
+      }
+
       RowLayout {
         width: parent.width
         PlainText {
@@ -1097,58 +1166,99 @@ Item {
         width: parent.width
         spacing: Style.space(4)
         Repeater {
-          model: Model.toArray(popup.sharesList).slice(0, 6)
+          model: Model.toArray(popup.sharesList).slice(0, 8)
           delegate: Rectangle {
             id: shRow
             required property var modelData
+            readonly property bool hasUsage: Number(modelData.usedPct) >= 0 && Number(modelData.totalBytes) > 0
+            readonly property int shPct: hasUsage ? Math.max(0, Math.min(100, Number(modelData.usedPct) || 0)) : 0
+            readonly property color shCol: shPct >= popup.warnUsagePct ? popup.warnCol : popup.accent
             width: parent.width
-            height: Style.space(32)
+            height: hasUsage ? Style.space(44) : Style.space(32)
             radius: Math.max(2, popup._cardRadius() - 2)
             color: popup.cardBg
             border.width: Style.spacing.hairline
             border.color: popup.cardBorder
 
-            RowLayout {
+            ColumnLayout {
               anchors.fill: parent
               anchors.leftMargin: Style.space(8)
               anchors.rightMargin: Style.space(8)
-              spacing: Style.space(7)
+              anchors.topMargin: Style.space(5)
+              anchors.bottomMargin: Style.space(5)
+              spacing: Style.space(4)
 
-              Rectangle {
-                radius: Style.space(3)
-                color: Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.16)
-                implicitWidth: protoTxt.implicitWidth + Style.space(8)
-                implicitHeight: Style.space(16)
+              RowLayout {
+                Layout.fillWidth: true
+                spacing: Style.space(7)
+
+                Rectangle {
+                  radius: Style.space(3)
+                  color: Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.16)
+                  implicitWidth: protoTxt.implicitWidth + Style.space(8)
+                  implicitHeight: Style.space(16)
+                  PlainText {
+                    id: protoTxt
+                    anchors.centerIn: parent
+                    text: shRow.modelData.protocol
+                    color: popup.accent
+                    font.family: Style.font.family
+                    font.pixelSize: Math.max(8, Style.font.caption - 2)
+                    font.bold: true
+                  }
+                }
                 PlainText {
-                  id: protoTxt
-                  anchors.centerIn: parent
-                  text: shRow.modelData.protocol
-                  color: popup.accent
+                  Layout.maximumWidth: Style.space(130)
+                  elide: Text.ElideRight
+                  text: shRow.modelData.name
+                  color: popup.fg
                   font.family: Style.font.family
-                  font.pixelSize: Math.max(8, Style.font.caption - 2)
+                  font.pixelSize: Style.font.caption
                   font.bold: true
                 }
+                PlainText {
+                  Layout.fillWidth: true
+                  elide: Text.ElideRight
+                  text: shRow.modelData.path
+                  color: popup.muted
+                  font.family: Style.font.family
+                  font.pixelSize: Math.max(8, Style.font.caption - 2)
+                }
+                PlainText {
+                  visible: shRow.hasUsage
+                  text: Model.formatBytes(shRow.modelData.usedBytes) + " / " + Model.formatBytes(shRow.modelData.totalBytes)
+                  color: popup.muted
+                  font.family: Style.font.family
+                  font.pixelSize: Math.max(8, Style.font.caption - 2)
+                }
+                PlainText {
+                  visible: shRow.hasUsage
+                  text: String(shRow.shPct) + "%"
+                  color: shRow.shCol
+                  font.family: Style.font.family
+                  font.pixelSize: Math.max(9, Style.font.caption - 1)
+                  font.bold: true
+                }
+                Rectangle {
+                  width: Style.space(6)
+                  height: Style.space(6)
+                  radius: height / 2
+                  color: shRow.modelData.enabled ? popup.okCol : popup.muted
+                }
               }
-              PlainText {
-                text: shRow.modelData.name
-                color: popup.fg
-                font.family: Style.font.family
-                font.pixelSize: Style.font.caption
-                font.bold: true
-              }
-              PlainText {
-                Layout.fillWidth: true
-                elide: Text.ElideRight
-                text: shRow.modelData.path
-                color: popup.muted
-                font.family: Style.font.family
-                font.pixelSize: Math.max(8, Style.font.caption - 2)
-              }
+
               Rectangle {
-                width: Style.space(6)
-                height: Style.space(6)
+                visible: shRow.hasUsage
+                Layout.fillWidth: true
+                height: Style.space(4)
                 radius: height / 2
-                color: shRow.modelData.enabled ? popup.okCol : popup.muted
+                color: Qt.rgba(popup.fg.r, popup.fg.g, popup.fg.b, 0.09)
+                Rectangle {
+                  width: shRow.shPct > 0 ? Math.max(height, parent.width * shRow.shPct / 100) : 0
+                  height: parent.height
+                  radius: height / 2
+                  color: shRow.shCol
+                }
               }
             }
           }

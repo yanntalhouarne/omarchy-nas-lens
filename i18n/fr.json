@@ -34,6 +34,7 @@
   "setup.discovered": "Détecté sur le réseau local :",
   "setup.tlsTitle": "Certificat TLS non approuvé détecté",
   "setup.tlsBody": "L'hôte %1 a présenté un certificat non signé par le système. Vérifiez l'empreinte SHA-256 avant de l'épingler :",
+  "pools.totalStorage": "Stockage Total TrueNAS",
   "pools.sectionPools": "Pools ZFS",
   "pools.sectionDisks": "Températures & Santé des Disques",
   "pools.empty": "Aucun pool ZFS remonté par TrueNAS.",

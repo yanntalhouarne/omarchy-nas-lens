@@ -34,6 +34,7 @@
   "setup.discovered": "Fundet på lokalt netværk:",
   "setup.tlsTitle": "Ubetroet TLS-certifikat registreret",
   "setup.tlsBody": "Værten %1 præsenterede et certifikat uden system-CA. Bekræft SHA-256-fingeraftrykket før fastgørelse:",
+  "pools.totalStorage": "Samlet TrueNAS-lager",
   "pools.sectionPools": "ZFS-lagerpuljer",
   "pools.sectionDisks": "Drevtemperaturer og helbred",
   "pools.empty": "Ingen ZFS-puljer fundet på TrueNAS.",

@@ -34,6 +34,7 @@
   "setup.discovered": "Im lokalen Netzwerk gefunden:",
   "setup.tlsTitle": "Nicht vertrauenswürdiges TLS-Zertifikat",
   "setup.tlsBody": "Host %1 nutzt ein nicht von System-CAs signiertes Zertifikat. SHA-256-Fingerabdruck vor dem Pinnen prüfen:",
+  "pools.totalStorage": "TrueNAS-Gesamtspeicher",
   "pools.sectionPools": "ZFS-Speicherpools",
   "pools.sectionDisks": "Laufwerkstemperaturen & Zustand",
   "pools.empty": "Keine ZFS-Pools von TrueNAS gemeldet.",

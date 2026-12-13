@@ -91,8 +91,27 @@ class MockTrueNasHandler(http.server.BaseHTTPRequestHandler):
                 "scan": {"state": "FINISHED"},
                 "topology": {"data": [{"type": "RAIDZ1", "children": [{"type": "DISK", "disk": "sda"}, {"type": "DISK", "disk": "sdb"}]}]},
             }])
+        elif self.path == "/api/v2.0/pool/dataset/id/tank%2Fmedia":
+            self._send_json(200, {
+                "name": "tank/media",
+                "mountpoint": {"parsed": "/mnt/tank/media"},
+                "used": {"parsed": 350},
+                "available": {"parsed": 150},
+            })
         elif self.path.startswith("/api/v2.0/pool/dataset"):
-            self._send_json(200, [{"name": "tank", "used": {"parsed": 400}, "available": {"parsed": 600}}])
+            if self.__class__.mode == "dataset_too_big":
+                self._send_json(500, {"error": "oversized"})
+                return
+            self._send_json(200, [{
+                "name": "tank",
+                "mountpoint": "/mnt/tank",
+                "used": {"parsed": 400},
+                "available": {"parsed": 600},
+                "children": [
+                    {"name": "tank/media", "mountpoint": "/mnt/tank/media", "used": {"parsed": 300}, "available": {"parsed": 200}},
+                    {"name": "tank/zvol0", "type": "VOLUME", "mountpoint": "none", "used": {"parsed": 100}, "available": {"parsed": 100}},
+                ],
+            }])
         elif self.path == "/api/v2.0/disk":
             self._send_json(200, [{"name": "sda", "model": "IronWolf", "size": 4000000000000, "pool": "tank", "type": "HDD"}])
         elif self.path == "/api/v2.0/app":
@@ -245,7 +264,27 @@ class NasHelperTests(unittest.TestCase):
                 self.assertEqual(res["disks"][0]["tempC"], 38)
                 self.assertEqual(res["apps"][0]["name"], "plex")
                 self.assertEqual(len(res["shares"]), 2)
+                # SMB share matches child dataset /mnt/tank/media (300/500 = 60%)
+                self.assertEqual(res["shares"][0]["usedPct"], 60)
+                self.assertEqual(res["shares"][0]["usedBytes"], 300)
+                self.assertEqual(res["shares"][0]["totalBytes"], 500)
+                # NFS subpath /mnt/tank/isos falls back to parent dataset /mnt/tank (400/1000 = 40%)
+                self.assertEqual(res["shares"][1]["usedPct"], 40)
+                self.assertEqual(res["summary"]["totalUsedBytes"], 400)
+                self.assertEqual(res["summary"]["totalCapacityBytes"], 1000)
+                self.assertEqual(res["summary"]["totalUsagePct"], 40)
                 self.assertEqual(res["summary"]["alertCount"], 1)
+
+                # 3d. Fallback per-share dataset lookup when full dataset tree is unavailable
+                MockTrueNasHandler.mode = "dataset_too_big"
+                fb_snap = nh.cmd_snapshot(full=True, cfg_path=cfg)
+                self.assertTrue(fb_snap["ok"], fb_snap)
+                # /mnt/tank/media resolved via /api/v2.0/pool/dataset/id/tank%2Fmedia (350/500 = 70%)
+                self.assertEqual(fb_snap["shares"][0]["usedPct"], 70)
+                # /mnt/tank/isos falls back to pool root /mnt/tank from /api/v2.0/pool (400/1000 = 40%)
+                self.assertEqual(fb_snap["shares"][1]["usedPct"], 40)
+                self.assertEqual(fb_snap["summary"]["totalUsagePct"], 40)
+                MockTrueNasHandler.mode = "ok"
 
                 # 4. Same origin with blank API key reuses saved key & pin
                 res_same = nh.cmd_save_config({"url": f"https://127.0.0.1:{port}", "apiKey": ""}, cfg_path=cfg)

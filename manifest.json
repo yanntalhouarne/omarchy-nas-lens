@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "io.github.yanntalhouarne.nas-lens",
   "name": "NasLens",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "Yann Talhouarne",
   "license": "MIT",
-  "description": "TrueNAS SCALE and CORE cockpit for Omarchy: live CPU/RAM/uptime vitals, ZFS pool health and usage bars, drive thermals, guarded 2-click SCALE app controls, SMB/NFS shares, snapshots, alerts, and strict HTTPS TOFU TLS pinning",
+  "description": "TrueNAS SCALE and CORE cockpit for Omarchy: total TrueNAS storage & ZFS pool usage bars, per-share storage usage, live CPU/RAM/uptime vitals, drive thermals, guarded 2-click SCALE app controls, snapshots, alerts, and strict HTTPS TOFU TLS pinning",
   "homepage": "https://github.com/yanntalhouarne/omarchy-nas-lens",
   "repository": "https://github.com/yanntalhouarne/omarchy-nas-lens",
   "kinds": [

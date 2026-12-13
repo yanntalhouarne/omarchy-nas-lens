@@ -34,6 +34,7 @@
   "setup.discovered": "Encontrado na rede local:",
   "setup.tlsTitle": "Certificado TLS não confiável detectado",
   "setup.tlsBody": "O host %1 apresentou um certificado fora das CAs do sistema. Verifique a impressão SHA-256 antes de fixar:",
+  "pools.totalStorage": "Armazenamento Total TrueNAS",
   "pools.sectionPools": "Pools ZFS",
   "pools.sectionDisks": "Temperaturas e Saúde dos Discos",
   "pools.empty": "Nenhum pool ZFS informado pelo TrueNAS.",

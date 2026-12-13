@@ -34,6 +34,7 @@
   "setup.discovered": "ローカルネットワークで検出:",
   "setup.tlsTitle": "信頼されていない TLS 証明書",
   "setup.tlsBody": "ホスト %1 がシステム CA 未署名の証明書を提示しました。SHA-256 フィンガープリントを確認してください:",
+  "pools.totalStorage": "TrueNAS 総ストレージ",
   "pools.sectionPools": "ZFS ストレージプール",
   "pools.sectionDisks": "ドライブ温度と状態",
   "pools.empty": "TrueNAS から ZFS プールが報告されていません。",

@@ -43,6 +43,7 @@ DEFAULT_TIMEOUT_SEC = 5.0
 HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$")
 SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 APP_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+SAFE_DATASET_ID_RE = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._ -]+){1,6}$")
 API_KEY_CLIP_RE = re.compile(r"^[A-Za-z0-9._~:/+=-]{12,512}$")
 SAFE_HTTP_URL_RE = re.compile(r"^https?://[A-Za-z0-9.\[\]:-]{1,180}(?:/[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=-]{0,200})?$")
 CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
@@ -429,6 +430,71 @@ def _sanitize_portal_url(raw: Any) -> str:
         return ""
 
 
+def _parse_str(val: Any) -> str:
+    if isinstance(val, dict):
+        val = val.get("parsed", val.get("value", val.get("rawvalue", "")))
+    return str(val or "").strip()
+
+
+def _flatten_datasets(datasets_raw: Any) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, int]]]:
+    """Recursively flatten TrueNAS /api/v2.0/pool/dataset trees by dataset name and mountpoint."""
+    root_by_name: dict[str, dict[str, Any]] = {}
+    by_mount: dict[str, dict[str, int]] = {}
+    visited = 0
+
+    def walk(nodes: Any, depth: int) -> None:
+        nonlocal visited
+        if not isinstance(nodes, list) or depth > 8 or visited >= 512:
+            return
+        for ds in nodes:
+            if visited >= 512:
+                break
+            if not isinstance(ds, dict):
+                continue
+            visited += 1
+            name = str(ds.get("name") or "").strip().strip("/")
+            if name and "/" not in name:
+                root_by_name[name] = ds
+            ds_type = str(ds.get("type") or "").upper()
+            used = max(0, _parse_int(ds.get("used")))
+            avail = max(0, _parse_int(ds.get("available")))
+            total = used + avail
+            if total > 0 and ds_type != "VOLUME":
+                pct = max(0, min(100, int(round((used * 100.0) / total))))
+                raw_mp = _parse_str(ds.get("mountpoint"))
+                if raw_mp.startswith("/"):
+                    mp = raw_mp.rstrip("/")
+                elif raw_mp.lower() in ("none", "legacy", "-"):
+                    mp = ""
+                else:
+                    mp = f"/mnt/{name}" if name else ""
+                if mp:
+                    by_mount[mp] = {"usedBytes": used, "totalBytes": total, "usedPct": pct}
+            children = ds.get("children")
+            if isinstance(children, list) and children:
+                walk(children, depth + 1)
+
+    walk(datasets_raw, 0)
+    return root_by_name, by_mount
+
+
+def _lookup_share_usage(raw_path: Any, by_mount: dict[str, dict[str, int]]) -> tuple[int, int, int]:
+    """Find the deepest matching ZFS dataset mountpoint for an SMB/NFS share path."""
+    p = str(raw_path or "").strip().rstrip("/")
+    if not p or not p.startswith("/"):
+        return 0, 0, -1
+    cur = p
+    for _ in range(16):
+        hit = by_mount.get(cur)
+        if hit is not None:
+            return hit["usedBytes"], hit["totalBytes"], hit["usedPct"]
+        slash = cur.rfind("/")
+        if slash <= 0:
+            break
+        cur = cur[:slash]
+    return 0, 0, -1
+
+
 def normalize_snapshot(
     base_url: str,
     sys_info: Any,
@@ -457,12 +523,8 @@ def normalize_snapshot(
             load1m = 0.0
     load_pct = min(100, int(round((load1m / cores) * 100.0))) if cores > 0 else 0
 
-    # Map root dataset used/available bytes by pool name
-    ds_by_name: dict[str, dict[str, Any]] = {}
-    if isinstance(datasets_raw, list):
-        for ds in datasets_raw:
-            if isinstance(ds, dict) and ds.get("name") and "/" not in str(ds.get("name")):
-                ds_by_name[str(ds["name"])] = ds
+    # Map root dataset & all child datasets (mountpoints) for pool & per-share storage usage
+    ds_by_name, ds_by_mount = _flatten_datasets(datasets_raw)
 
     pools: list[dict[str, Any]] = []
     if isinstance(pools_raw, list):
@@ -491,6 +553,8 @@ def normalize_snapshot(
                 "diskCount": _count_topology_disks(p.get("topology")),
                 "scrubState": scrub_state,
             })
+            if total > 0 and f"/mnt/{pname}" not in ds_by_mount:
+                ds_by_mount[f"/mnt/{pname}"] = {"usedBytes": used, "totalBytes": total, "usedPct": pct}
 
     temp_map = temps_raw if isinstance(temps_raw, dict) else {}
     disks: list[dict[str, Any]] = []
@@ -544,21 +608,30 @@ def normalize_snapshot(
     if isinstance(smb_raw, list):
         for sh in smb_raw[:20]:
             if isinstance(sh, dict):
+                sp = str(sh.get("path") or "")
+                su, stot, spct = _lookup_share_usage(sp, ds_by_mount)
                 shares.append({
                     "protocol": "SMB",
-                    "name": clean_text(sh.get("name") or sh.get("path") or "share", 36),
-                    "path": clean_text(sh.get("path") or "", 72),
+                    "name": clean_text(sh.get("name") or sp or "share", 36),
+                    "path": clean_text(sp, 72),
                     "enabled": bool(sh.get("enabled", True)),
+                    "usedBytes": su,
+                    "totalBytes": stot,
+                    "usedPct": spct,
                 })
     if isinstance(nfs_raw, list):
         for sh in nfs_raw[:20]:
             if isinstance(sh, dict):
                 p = sh.get("path") or (sh.get("paths")[0] if isinstance(sh.get("paths"), list) and sh.get("paths") else "")
+                su, stot, spct = _lookup_share_usage(p, ds_by_mount)
                 shares.append({
                     "protocol": "NFS",
                     "name": clean_text(os.path.basename(str(p).rstrip("/")) or str(p) or "export", 36),
                     "path": clean_text(p, 72),
                     "enabled": bool(sh.get("enabled", True)),
+                    "usedBytes": su,
+                    "totalBytes": stot,
+                    "usedPct": spct,
                 })
 
     alerts: list[dict[str, Any]] = []
@@ -597,6 +670,9 @@ def normalize_snapshot(
     crit_alerts = sum(1 for a in alerts if a["level"] in ("CRITICAL", "ALERT", "EMERGENCY", "ERROR"))
     warn_alerts = sum(1 for a in alerts if a["level"] == "WARNING")
     max_usage_pct = max((p["usedPct"] for p in pools), default=0)
+    total_used_bytes = sum(p["usedBytes"] for p in pools)
+    total_capacity_bytes = sum(p["totalBytes"] for p in pools)
+    total_usage_pct = max(0, min(100, int(round((total_used_bytes * 100.0) / total_capacity_bytes)))) if total_capacity_bytes > 0 else 0
     max_temp_c = max((d["tempC"] for d in disks if d["tempC"] >= 0), default=-1)
     running_apps = sum(1 for a in apps if a["state"] in ("RUNNING", "ACTIVE"))
 
@@ -624,6 +700,9 @@ def normalize_snapshot(
             "totalPools": len(pools),
             "degradedPools": degraded_pools,
             "maxUsagePct": max_usage_pct,
+            "totalUsedBytes": total_used_bytes,
+            "totalCapacityBytes": total_capacity_bytes,
+            "totalUsagePct": total_usage_pct,
             "maxTempC": max_temp_c,
             "runningApps": running_apps,
             "totalApps": len(apps),
@@ -697,6 +776,45 @@ def _fetch_truenas_snapshot(base_url: str, api_key: str, pinned_sha256: str, ful
                         snaps_raw = data
             except NasRequestError:
                 pass
+
+        # Fallback: if the full dataset tree exceeded the 512 KiB safety cap (e.g. many SCALE app datasets),
+        # query individual share datasets directly so per-share usage still resolves accurately.
+        if not isinstance(datasets_raw, list) or not datasets_raw:
+            fallback_ds: list[dict[str, Any]] = []
+            seen_ids: set[str] = set()
+            share_paths: list[str] = []
+            for sh in (smb_raw if isinstance(smb_raw, list) else [])[:8]:
+                if isinstance(sh, dict) and sh.get("path"):
+                    share_paths.append(str(sh["path"]))
+            for sh in (nfs_raw if isinstance(nfs_raw, list) else [])[:8]:
+                if isinstance(sh, dict):
+                    np = sh.get("path") or (sh.get("paths")[0] if isinstance(sh.get("paths"), list) and sh.get("paths") else "")
+                    if np:
+                        share_paths.append(str(np))
+            for sp in share_paths:
+                if len(seen_ids) >= 8:
+                    break
+                p = sp.strip().rstrip("/")
+                if not p.startswith("/mnt/") or ".." in p:
+                    continue
+                ds_id = p[5:].strip("/")
+                if not ds_id or ds_id in seen_ids or not SAFE_DATASET_ID_RE.match(ds_id):
+                    continue
+                seen_ids.add(ds_id)
+                try:
+                    st, ds_obj = _http_json_request(
+                        base_url,
+                        "/api/v2.0/pool/dataset/id/" + urllib.parse.quote(ds_id, safe=""),
+                        api_key,
+                        pinned_sha256=pinned_sha256,
+                        timeout_sec=2.0,
+                    )
+                    if st == 200 and isinstance(ds_obj, dict):
+                        fallback_ds.append(ds_obj)
+                except NasRequestError:
+                    continue
+            if fallback_ds:
+                datasets_raw = fallback_ds
 
     return normalize_snapshot(
         base_url=base_url,

@@ -149,11 +149,12 @@ function buildBarTooltip(configured, server, summary, labels) {
         110
       ))
     } else {
+      var pct = Number(s.totalCapacityBytes) > 0 ? (Number(s.totalUsagePct) || 0) : (Number(s.maxUsagePct) || 0)
       lines.push(neutralizeMarkup(
-        String(L.healthy || "%1 · %2 pools · %3% max usage")
+        String(L.healthy || "%1 · %2 pools · %3% used")
           .replace("%1", host)
           .replace("%2", String(Number(s.totalPools) || 0))
-          .replace("%3", String(Number(s.maxUsagePct) || 0)),
+          .replace("%3", String(pct)),
         110
       ))
     }
@@ -216,9 +217,9 @@ function buildDemoState() {
       { name: "syncthing", state: "STOPPED", version: "1.29.2", upgradeAvailable: false, portalUrl: "" }
     ],
     shares: [
-      { protocol: "SMB", name: "Media", path: "/mnt/tank/media", enabled: true },
-      { protocol: "SMB", name: "Backups", path: "/mnt/tank/backups", enabled: true },
-      { protocol: "NFS", name: "proxmox-isos", path: "/mnt/tank/proxmox-isos", enabled: true }
+      { protocol: "SMB", name: "Media", path: "/mnt/tank/media", enabled: true, usedBytes: Math.round(10.0 * TiB), totalBytes: Math.round(19.2 * TiB), usedPct: 52 },
+      { protocol: "SMB", name: "Backups", path: "/mnt/tank/backups", enabled: true, usedBytes: Math.round(3.0 * TiB), totalBytes: Math.round(5.0 * TiB), usedPct: 60 },
+      { protocol: "NFS", name: "proxmox-isos", path: "/mnt/tank/proxmox-isos", enabled: true, usedBytes: Math.round(1.8 * TiB), totalBytes: Math.round(11.0 * TiB), usedPct: 16 }
     ],
     alerts: [
       { level: "WARNING", message: "App update available for immich (1.126.1 → 1.127.0)", epoch: now - 3600 }
@@ -232,6 +233,9 @@ function buildDemoState() {
       totalPools: 2,
       degradedPools: 0,
       maxUsagePct: 62,
+      totalUsedBytes: Math.round(15.56 * TiB),
+      totalCapacityBytes: Math.round(25.82 * TiB),
+      totalUsagePct: 60,
       maxTempC: 41,
       runningApps: 3,
       totalApps: 4,
