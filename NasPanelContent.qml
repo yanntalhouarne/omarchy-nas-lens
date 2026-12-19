@@ -78,6 +78,7 @@ Item {
 
   readonly property bool showSetupDrawer: setupOpen || !configured
   readonly property string displayedServerUrl: String((serverInfo && serverInfo.url) || "")
+  readonly property string webUiUrl: displayedServerUrl || String(savedUrl || "")
 
   onSavedUrlChanged: {
     armedAppKey = ""
@@ -133,7 +134,12 @@ Item {
     focus: popup.open && !urlInput.activeFocus && !keyInput.activeFocus
     Keys.onPressed: function(event) {
       if (event.key === Qt.Key_Escape) {
-        popup.closeRequested(); event.accepted = true
+        if (popup.configured && popup.setupOpen) {
+          popup.setupToggled()
+        } else {
+          popup.closeRequested()
+        }
+        event.accepted = true
       } else if (event.key === Qt.Key_1) {
         popup.tabSelected("pools"); event.accepted = true
       } else if (event.key === Qt.Key_2) {
@@ -201,9 +207,9 @@ Item {
         }
       }
 
-      // 3-tab strip
+      // 3-tab strip (stays visible while Settings is open so clicking any tab jumps straight back)
       Rectangle {
-        visible: popup.configured && !popup.showSetupDrawer
+        visible: popup.configured
         radius: popup._cardRadius()
         color: popup.cardBg
         border.width: Style.spacing.hairline
@@ -224,7 +230,7 @@ Item {
             ]
             delegate: Rectangle {
               required property var modelData
-              readonly property bool active: popup.activeTab === modelData.id
+              readonly property bool active: !popup.showSetupDrawer && popup.activeTab === modelData.id
               radius: Math.max(2, popup._cardRadius() - 2)
               color: active ? Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.22) : "transparent"
               implicitWidth: tabLblRow.implicitWidth + Style.space(9)
@@ -272,15 +278,31 @@ Item {
         }
       }
 
+      // Open TrueNAS Web UI icon button (1-click access from the main header)
+      Button {
+        visible: popup.configured && Boolean(popup.webUiUrl)
+        text: ""
+        iconText: "󰏌"
+        iconSize: Style.font.bodySmall
+        bordered: true
+        horizontalPadding: Style.space(6)
+        verticalPadding: Style.space(3)
+        tooltipText: Model.neutralizeMarkup(strings.t("action.openWebUi"))
+        foreground: popup.accent
+        accent: popup.accent
+        onClicked: popup.openWebRequested(popup.webUiUrl)
+      }
+
       // Setup / gear button
       Button {
         text: ""
         iconText: "󰒓"
         iconSize: Style.font.bodySmall
         bordered: true
+        active: popup.showSetupDrawer
         horizontalPadding: Style.space(6)
         verticalPadding: Style.space(3)
-        tooltipText: Model.neutralizeMarkup(strings.t("action.setup"))
+        tooltipText: Model.neutralizeMarkup(popup.configured && popup.showSetupDrawer ? strings.t("action.back") : strings.t("action.setup"))
         foreground: popup.showSetupDrawer ? popup.accent : popup.muted
         accent: popup.accent
         onClicked: popup.setupToggled()
@@ -350,8 +372,23 @@ Item {
 
         RowLayout {
           width: parent.width
+          spacing: Style.space(6)
+          Button {
+            visible: popup.configured
+            text: strings.t("action.back")
+            iconText: Commons.I18n.rightToLeft ? "󰁔" : "󰁍"
+            fontSize: Math.max(9, Style.font.caption - 1)
+            iconSize: Math.max(10, Style.font.caption)
+            bordered: true
+            horizontalPadding: Style.space(7)
+            verticalPadding: Style.space(2)
+            foreground: popup.accent
+            accent: popup.accent
+            onClicked: popup.setupToggled()
+          }
           PlainText {
             Layout.fillWidth: true
+            elide: Text.ElideRight
             text: strings.t("setup.title")
             color: popup.fg
             font.family: Style.font.family
@@ -629,15 +666,17 @@ Item {
           }
           Item { Layout.fillWidth: true }
           Button {
-            visible: popup.configured && Boolean(popup.serverInfo && popup.serverInfo.url)
+            visible: popup.configured && Boolean(popup.webUiUrl)
             text: strings.t("action.webUi")
+            iconText: "󰏌"
             fontSize: Style.font.caption
+            iconSize: Style.font.caption
             bordered: true
             horizontalPadding: Style.space(8)
             verticalPadding: Style.space(3)
             foreground: popup.fg
             accent: popup.accent
-            onClicked: popup.openWebRequested(popup.serverInfo.url)
+            onClicked: popup.openWebRequested(popup.webUiUrl)
           }
           Button {
             visible: popup.configured
@@ -788,15 +827,18 @@ Item {
           font.bold: true
         }
         Button {
-          visible: Boolean(popup.serverInfo && popup.serverInfo.url)
+          visible: Boolean(popup.webUiUrl)
           text: strings.t("action.webUi")
+          iconText: "󰏌"
           fontSize: Math.max(9, Style.font.caption - 1)
+          iconSize: Math.max(10, Style.font.caption)
           bordered: true
-          horizontalPadding: Style.space(7)
-          verticalPadding: Style.space(1)
-          foreground: popup.muted
+          horizontalPadding: Style.space(8)
+          verticalPadding: Style.space(2)
+          tooltipText: Model.neutralizeMarkup(strings.t("action.openWebUi"))
+          foreground: popup.accent
           accent: popup.accent
-          onClicked: popup.openWebRequested(popup.serverInfo.url)
+          onClicked: popup.openWebRequested(popup.webUiUrl)
         }
       }
 
